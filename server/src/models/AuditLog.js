@@ -115,7 +115,15 @@ const auditLogSchema = new mongoose.Schema(
         "REPORT_EXPORTED",
         "ML_SCORING_REQUESTED",
         "ML_SCORING_COMPLETED",
-        "ML_SCORING_UNAVAILABLE"
+        "ML_SCORING_UNAVAILABLE",
+        "ORDER_CREATED",
+        "PAYMENT_LINKED_TO_ORDER",
+        "ADMIN_2FA_ENROLLED",
+        "ADMIN_2FA_VERIFIED",
+        "ADMIN_2FA_FAILED",
+        "ADMIN_2FA_RECOVERY_USED",
+        "ADMIN_2FA_DISABLED",
+        "DISPUTE_LIFECYCLE_UPDATED"
       ],
       index: true
     },

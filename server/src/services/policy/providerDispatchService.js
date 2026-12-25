@@ -23,6 +23,7 @@ import {
   SUPPORTED_POLICY_VERSIONS
 } from "./resolutionPolicyEvaluator.js";
 import { getActivePolicyConfig } from "./policyConfigService.js";
+import { computeCumulativeDailyRefundPaise } from "./cumulativeRefundService.js";
 import {
   checkSandboxWriteGate,
   executeSandboxRefund,
@@ -215,7 +216,36 @@ export async function dispatchSandboxAction({
   // -------------------------------------------------------------------------
   // Single production path: Authoritative limits come strictly from active PolicyConfigVersion in database.
   const activePolicyConfigRecord = await getActivePolicyConfig(cleanTenantId);
-  const effectivePolicyConfig = activePolicyConfigRecord ? activePolicyConfigRecord.limits : null;
+  const evaluationAsOf = nowMs !== null ? new Date(nowMs) : new Date();
+  let effectivePolicyConfig = activePolicyConfigRecord ? activePolicyConfigRecord.limits : null;
+
+  if (effectivePolicyConfig) {
+    try {
+      const cumulative = await computeCumulativeDailyRefundPaise({
+        tenantId: cleanTenantId,
+        asOf: evaluationAsOf,
+        excludeIdempotencyKey: earlyExistingOp?.idempotencyKey || null
+      });
+      effectivePolicyConfig = {
+        ...effectivePolicyConfig,
+        currentCumulativeDailyPaise: cumulative.totalPaise
+      };
+    } catch (cumErr) {
+      logger.warn(
+        { err: cumErr.message, tenantId: cleanTenantId, caseId: cleanCaseId },
+        "Cumulative 24h refund check failed; failing closed"
+      );
+      return {
+        dispatchBlocked: true,
+        reason: "Rolling 24-hour cumulative refund calculation unavailable; dispatch blocked (fail closed).",
+        policyOutcomeStatus: "INSUFFICIENT_EVIDENCE",
+        appliedRuleIds: ["R_CUMULATIVE_REFUND_DATA_UNAVAILABLE_FAIL_CLOSED"],
+        denyReasons: [cumErr.message],
+        missingEvidence: ["CUMULATIVE_DAILY_REFUND_TOTAL"],
+        conflicts: []
+      };
+    }
+  }
 
   const policyResult = evaluateResolutionPolicy({
     tenantId: cleanTenantId,
@@ -545,7 +575,9 @@ export async function dispatchSandboxAction({
     tenantId: cleanTenantId,
     gatewayPaymentId: gatewayPayment.gatewayPaymentId,
     amountPaise: targetAmountPaise,
-    idempotencyKey: serverIdempotencyKey
+    idempotencyKey: serverIdempotencyKey,
+    maxCumulativeRefundPaise: activePolicyConfigRecord.limits.maxCumulativeRefundPaise,
+    asOf: evaluationAsOf
   });
 
   if (!reservationResult.success) {

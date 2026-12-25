@@ -32,3 +32,8 @@ manual-setup/
 
 # Verification evidence files
 evidence/
+
+# Python bytecode & cache artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/

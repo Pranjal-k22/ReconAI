@@ -23,6 +23,7 @@ import webhookRoutes from "./routes/webhookRoutes.js";
 import orchestrationRoutes from "./routes/orchestrationRoutes.js";
 import policyConfigRoutes from "./routes/policyConfigRoutes.js";
 import claimRoutes from "./routes/claimRoutes.js";
+import orderRoutes from "./routes/orderRoutes.js";
 import importRoutes from "./routes/importRoutes.js";
 import exportRoutes from "./routes/exportRoutes.js";
 import analyticsRoutes from "./routes/analyticsRoutes.js";
@@ -110,6 +111,7 @@ app.use("/api/payment-cases", paymentCaseRoutes);
 app.use("/api/payment-actions", paymentActionRoutes);
 app.use("/api/payment-events", paymentEventRoutes);
 app.use("/api/policy-config", policyConfigRoutes);
+app.use("/api/orders", orderRoutes);
 app.use("/api/claims", claimRoutes);
 
 // Protected Core Financial & Reconciliation Routes (Deny by default)

@@ -30,3 +30,6 @@ Canonical definitions & downloadable templates live in `server/src/services/impo
 - `POST /:sourceType/preview` (`ADMIN` only)
 - `GET /` · `GET /:batchId` · `GET /:batchId/rows` · `GET /:batchId/results`
 - `POST /:batchId/commit` · `POST /:batchId/reconcile` · `POST /:batchId/cancel` (`ADMIN` only)
+
+## Export Endpoints (`/api/exports`)
+9 supported `reportType` endpoints (`import-batches`, `reconciliation-runs`, `matched`, `exceptions`, `mismatches` [alias of `exceptions`], `settlements`, `fees`, `analytics-summary`, `ml-anomalies`). The Reports UI exposes 8 distinct cards (omitting the duplicate `mismatches` alias).

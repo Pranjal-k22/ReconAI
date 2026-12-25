@@ -233,13 +233,18 @@ export async function ingestRazorpayWebhook({ rawBody, headers, payload, customS
   const rawBuffer = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(rawBody, "utf8");
   const payloadFingerprint = crypto.createHash("sha256").update(rawBuffer).digest("hex");
 
+  const disputeEntity = eventEnvelope.payload?.dispute?.entity || null;
   const paymentEntity =
     eventEnvelope.payload?.payment?.entity ||
     eventEnvelope.payload?.order?.entity ||
     eventEnvelope.payload?.refund?.entity ||
+    disputeEntity ||
     {};
 
-  const gatewayPaymentId = paymentEntity.id || eventEnvelope.payload?.payment?.entity?.id || null;
+  const gatewayPaymentId =
+    paymentEntity.id && !disputeEntity
+      ? paymentEntity.id
+      : eventEnvelope.payload?.payment?.entity?.id || disputeEntity?.payment_id || null;
   const merchantOrderId = paymentEntity.order_id || eventEnvelope.payload?.order?.entity?.id || null;
   const hasProviderOccurredAt = typeof eventEnvelope.created_at === "number" || typeof paymentEntity.created_at === "number";
   const providerOccurredAt = eventEnvelope.created_at
@@ -1310,6 +1315,90 @@ export async function ingestRazorpayWebhook({ rawBody, headers, payload, customS
                 "Out-of-order payment.failed ignored for previously captured case"
               );
             }
+          } else if (
+            eventName === "dispute.created" ||
+            eventName === "dispute.won" ||
+            eventName === "dispute.lost"
+          ) {
+            const currentDispute = existingCase.disputeStatus || "DISPUTE_NONE";
+            const isTerminalDispute =
+              currentDispute === "DISPUTE_WON" || currentDispute === "DISPUTE_LOST";
+            const isCase22 =
+              existingCase.safeHoldCode === "LATE_CAPTURE_CANCELLED_ORDER" ||
+              existingCase.discrepancyCategory === "CANCELLED_ORDER_CAPTURED";
+            let disputeUpdated = false;
+            let disputeOutcomeReason = null;
+
+            if (eventName === "dispute.created") {
+              if (isTerminalDispute) {
+                disputeOutcomeReason = "OUT_OF_ORDER_IGNORED_TERMINAL_STATE";
+                logger.warn(
+                  { gatewayPaymentId, caseId: existingCase.caseId, currentDispute },
+                  "Out-of-order dispute.created ignored for terminal dispute case"
+                );
+              } else {
+                existingCase.disputeStatus = "DISPUTE_FORMAL_CHARGEBACK";
+                existingCase.resolutionCaseStatus = "CASE_SAFE_HOLD";
+                if (!isCase22) {
+                  existingCase.safeHoldCode = "FORMAL_DISPUTE";
+                  existingCase.discrepancyCategory = "FORMAL_DISPUTE";
+                }
+                caseModified = true;
+                disputeUpdated = true;
+                safeHoldApplied = true;
+                appliedSafeHoldCode = existingCase.safeHoldCode;
+                appliedSafeHoldReason = "Formal dispute received; automated resolution frozen pending human review.";
+              }
+            } else if (eventName === "dispute.won") {
+              if (currentDispute === "DISPUTE_LOST") {
+                disputeOutcomeReason = "OUT_OF_ORDER_TERMINAL_CONFLICT";
+                logger.warn(
+                  { gatewayPaymentId, caseId: existingCase.caseId, currentDispute },
+                  "Conflicting dispute.won ignored for case already marked DISPUTE_LOST"
+                );
+              } else {
+                existingCase.disputeStatus = "DISPUTE_WON";
+                // Fail-safe: never auto-clear CASE_SAFE_HOLD or Case 22 on dispute webhook
+                existingCase.resolutionCaseStatus = "CASE_SAFE_HOLD";
+                caseModified = true;
+                disputeUpdated = true;
+              }
+            } else if (eventName === "dispute.lost") {
+              if (currentDispute === "DISPUTE_WON") {
+                disputeOutcomeReason = "OUT_OF_ORDER_TERMINAL_CONFLICT";
+                logger.warn(
+                  { gatewayPaymentId, caseId: existingCase.caseId, currentDispute },
+                  "Conflicting dispute.lost ignored for case already marked DISPUTE_WON"
+                );
+              } else {
+                existingCase.disputeStatus = "DISPUTE_LOST";
+                existingCase.resolutionCaseStatus = "CASE_SAFE_HOLD";
+                if (!isCase22) {
+                  existingCase.safeHoldCode = "FORMAL_DISPUTE";
+                }
+                caseModified = true;
+                disputeUpdated = true;
+              }
+            }
+
+            await createAuditEvent({
+              actorType: "RAZORPAY_ADAPTER",
+              actorId: "webhook-ingress",
+              action: "DISPUTE_LIFECYCLE_UPDATED",
+              tenantId: resolvedTenantId,
+              entityType: "PaymentCase",
+              entityId: existingCase.caseId,
+              metadata: {
+                eventName,
+                gatewayPaymentId,
+                disputeId: disputeEntity?.id || null,
+                previousDisputeStatus: currentDispute,
+                newDisputeStatus: existingCase.disputeStatus,
+                disputeUpdated,
+                case22Preserved: isCase22,
+                reason: disputeOutcomeReason || "DISPUTE_EVENT_APPLIED"
+              }
+            });
           }
 
           if (caseModified) {

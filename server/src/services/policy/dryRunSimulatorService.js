@@ -14,6 +14,7 @@ import {
   SUPPORTED_POLICY_VERSIONS
 } from "./resolutionPolicyEvaluator.js";
 import { getActivePolicyConfig } from "./policyConfigService.js";
+import { computeCumulativeDailyRefundPaise } from "./cumulativeRefundService.js";
 import { buildClassifierContext } from "../classification/classifierContextBuilder.js";
 import { classifyCase } from "../classification/classificationService.js";
 import { AppError } from "../../utils/AppError.js";
@@ -330,20 +331,58 @@ export async function evaluateAndSimulateResolution({
       effectivePolicyConfig = activePolicyDoc ? activePolicyDoc.limits : null;
     }
 
-    policyResult = evaluateResolutionPolicy({
-      tenantId: tenantId.trim(),
-      caseId: caseId.trim(),
-      actorId,
-      actorRole,
-      proposedActionType,
-      amountPaise,
-      currency,
-      classificationFinding: authoritativeEvidence.evidenceRecord || null,
-      authoritativeEvidence,
-      advisoryAiSuggestion,
-      policyConfig: effectivePolicyConfig,
-      policyVersion: effectivePolicyVersion
-    });
+    let policyConfigWithCumulative = effectivePolicyConfig;
+    let cumulativeLoadError = null;
+    if (
+      effectivePolicyConfig &&
+      (proposedActionType === "REQUEST_REFUND" || proposedActionType === "SIMULATE_REFUND_CUSTOMER") &&
+      effectivePolicyConfig.currentCumulativeDailyPaise === undefined
+    ) {
+      try {
+        const cumulative = await computeCumulativeDailyRefundPaise({
+          tenantId: tenantId.trim()
+        });
+        policyConfigWithCumulative = {
+          ...effectivePolicyConfig,
+          currentCumulativeDailyPaise: cumulative.totalPaise
+        };
+      } catch (cumErr) {
+        cumulativeLoadError = cumErr;
+      }
+    }
+
+    if (cumulativeLoadError) {
+      policyResult = {
+        outcomeStatus: "INSUFFICIENT_EVIDENCE",
+        appliedRuleIds: ["R_CUMULATIVE_REFUND_DATA_UNAVAILABLE_FAIL_CLOSED"],
+        decisionReasons: [cumulativeLoadError.message],
+        allowReasons: [],
+        denyReasons: [
+          "Binding guardrail: Rolling 24-hour cumulative refund calculation unavailable. Fail-closed."
+        ],
+        missingEvidence: ["CUMULATIVE_DAILY_REFUND_TOTAL"],
+        conflicts: [],
+        approvedEvidenceReferences: [],
+        checksPerformed: { safeHoldCheck: true },
+        amountPaise: null,
+        currency
+      };
+    } else {
+      policyResult = evaluateResolutionPolicy({
+        tenantId: tenantId.trim(),
+        caseId: caseId.trim(),
+        actorId,
+        actorRole,
+        proposedActionType,
+        amountPaise,
+        currency,
+        classificationFinding: authoritativeEvidence.evidenceRecord || null,
+        authoritativeEvidence,
+        advisoryAiSuggestion,
+        policyConfig: policyConfigWithCumulative,
+        policyVersion: effectivePolicyVersion
+      });
+    }
   }
 
   // 4. Generate Local Dry-Run Simulation Semantics

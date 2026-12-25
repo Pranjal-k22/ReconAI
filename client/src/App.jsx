@@ -1,33 +1,34 @@
-import React from "react";
+import React, { Suspense, lazy } from "react";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { ThemeProvider } from "./context/ThemeContext";
 import { ToastProvider } from "./components/common/ToastContext";
 import { AuthProvider } from "./context/AuthContext";
 import { AppLayout } from "./components/layout/AppLayout";
-
-import LandingPage from "./pages/LandingPage";
-import DashboardPage from "./pages/DashboardPage";
-import FinanceControllerPage from "./pages/FinanceControllerPage";
-import ReconciliationRunsPage from "./pages/ReconciliationRunsPage";
-import ReconciliationDetailPage from "./pages/ReconciliationDetailPage";
-import ExceptionsPage from "./pages/ExceptionsPage";
-import ExceptionDetailPage from "./pages/ExceptionDetailPage";
-import AuditTrailPage from "./pages/AuditTrailPage";
-import ImportDataPage from "./pages/ImportDataPage";
-import RazorpaySyncPage from "./pages/RazorpaySyncPage";
-import EvaluationPage from "./pages/EvaluationPage";
-import AnalyticsOverviewPage from "./pages/AnalyticsOverviewPage";
-import TransactionsPage from "./pages/TransactionsPage";
-import SettlementsAnalyticsPage from "./pages/SettlementsAnalyticsPage";
-import FeesTaxesPage from "./pages/FeesTaxesPage";
-import AiInsightsPage from "./pages/AiInsightsPage";
-import MlAnomaliesPage from "./pages/MlAnomaliesPage";
-import ReportsPage from "./pages/ReportsPage";
-import CasesListPage from "./pages/CasesListPage";
-import CaseDetailPage from "./pages/CaseDetailPage";
-import MyClaimsPage from "./pages/MyClaimsPage";
+import { LoadingState } from "./components/common/LoadingState";
 import { RoleGuard } from "./components/common/RoleGuard";
-import NotFoundPage from "./pages/NotFoundPage";
+
+const LandingPage = lazy(() => import("./pages/LandingPage"));
+const DashboardPage = lazy(() => import("./pages/DashboardPage"));
+const FinanceControllerPage = lazy(() => import("./pages/FinanceControllerPage"));
+const ReconciliationRunsPage = lazy(() => import("./pages/ReconciliationRunsPage"));
+const ReconciliationDetailPage = lazy(() => import("./pages/ReconciliationDetailPage"));
+const ExceptionsPage = lazy(() => import("./pages/ExceptionsPage"));
+const ExceptionDetailPage = lazy(() => import("./pages/ExceptionDetailPage"));
+const AuditTrailPage = lazy(() => import("./pages/AuditTrailPage"));
+const ImportDataPage = lazy(() => import("./pages/ImportDataPage"));
+const RazorpaySyncPage = lazy(() => import("./pages/RazorpaySyncPage"));
+const EvaluationPage = lazy(() => import("./pages/EvaluationPage"));
+const AnalyticsOverviewPage = lazy(() => import("./pages/AnalyticsOverviewPage"));
+const TransactionsPage = lazy(() => import("./pages/TransactionsPage"));
+const SettlementsAnalyticsPage = lazy(() => import("./pages/SettlementsAnalyticsPage"));
+const FeesTaxesPage = lazy(() => import("./pages/FeesTaxesPage"));
+const AiInsightsPage = lazy(() => import("./pages/AiInsightsPage"));
+const MlAnomaliesPage = lazy(() => import("./pages/MlAnomaliesPage"));
+const ReportsPage = lazy(() => import("./pages/ReportsPage"));
+const CasesListPage = lazy(() => import("./pages/CasesListPage"));
+const CaseDetailPage = lazy(() => import("./pages/CaseDetailPage"));
+const MyClaimsPage = lazy(() => import("./pages/MyClaimsPage"));
+const NotFoundPage = lazy(() => import("./pages/NotFoundPage"));
 
 export default function App() {
   return (
@@ -35,6 +36,7 @@ export default function App() {
       <ThemeProvider>
         <AuthProvider>
           <ToastProvider>
+            <Suspense fallback={<LoadingState message="Loading ReconAI view..." />}>
             <Routes>
               {/* Flagship ReconAI 2.0 Spatial AI Landing Page */}
               <Route path="/" element={<LandingPage />} />
@@ -102,6 +104,7 @@ export default function App() {
                 <Route path="*" element={<NotFoundPage />} />
               </Route>
             </Routes>
+            </Suspense>
           </ToastProvider>
         </AuthProvider>
       </ThemeProvider>

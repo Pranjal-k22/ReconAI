@@ -20,7 +20,10 @@ import pandas as pd
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
-from features import FEATURE_COLUMNS, categorize_risk, normalize_decision_scores
+try:
+    from .features import FEATURE_COLUMNS, categorize_risk, normalize_decision_scores
+except ImportError:
+    from features import FEATURE_COLUMNS, categorize_risk, normalize_decision_scores
 
 app = FastAPI(title="ReconAI 2.0 Internal ML Anomaly Service", version="1.0.0")
 

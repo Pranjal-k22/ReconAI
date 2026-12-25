@@ -18,7 +18,7 @@
 - Run Python ML unit tests:
   `python -m unittest discover -s ml/tests -v`
 - Start optional internal ML service (localhost only):
-  `uvicorn ml.src.service:app --host 127.0.0.1 --port 8001`
+  `python -m uvicorn ml.src.service:app --host 127.0.0.1 --port 8001`
 - Run server unit tests:
   `npm test --prefix server -- --exclude "tests/integration/**"`
 - Run server integration tests (isolated MongoDB):

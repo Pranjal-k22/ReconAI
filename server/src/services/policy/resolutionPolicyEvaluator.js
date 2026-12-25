@@ -743,13 +743,38 @@ export function evaluateResolutionPolicy({
       });
     }
 
-    // Guard 8: Cumulative refund velocity limit (no effect today: with currentCumulativeDailyPaise = 0 and maxSingleRefundPaise <= maxCumulativeRefundPaise, Guard 7 single limit always triggers first)
-    const cumulativeDailyRefundsPaise = policyConfig.currentCumulativeDailyPaise || 0;
-    if (cumulativeDailyRefundsPaise + targetRefundPaise > maxCumulativeRefundPaise) {
+    // Guard 8: Rolling 24-hour UTC cumulative refund velocity limit (fails closed when missing/invalid)
+    const cumulativeDailyRefundsPaise = policyConfig.currentCumulativeDailyPaise;
+    if (
+      typeof cumulativeDailyRefundsPaise !== "number" ||
+      !isNonNegativeSafeInteger(cumulativeDailyRefundsPaise)
+    ) {
       denyReasons.push(
-        `Proposed refund would cause cumulative refunds ₹${((cumulativeDailyRefundsPaise + targetRefundPaise) / 100).toFixed(
-          2
-        )} to exceed limit ₹${(maxCumulativeRefundPaise / 100).toFixed(2)}.`
+        "Binding guardrail: Rolling 24-hour cumulative refund total is missing or invalid. Fail-closed."
+      );
+      missingEvidence.push("CUMULATIVE_DAILY_REFUND_TOTAL");
+      return buildPolicyResult({
+        outcomeStatus: "INSUFFICIENT_EVIDENCE",
+        appliedRuleIds: [...appliedRuleIds, "R_CUMULATIVE_REFUND_DATA_UNAVAILABLE_FAIL_CLOSED"],
+        denyReasons,
+        missingEvidence,
+        approvedEvidenceReferences,
+        checksPerformed
+      });
+    }
+
+    if (
+      cumulativeDailyRefundsPaise > maxCumulativeRefundPaise ||
+      targetRefundPaise > maxCumulativeRefundPaise - cumulativeDailyRefundsPaise
+    ) {
+      const projectedTotal =
+        cumulativeDailyRefundsPaise <= Number.MAX_SAFE_INTEGER - targetRefundPaise
+          ? `₹${((cumulativeDailyRefundsPaise + targetRefundPaise) / 100).toFixed(2)}`
+          : "OVERFLOW";
+      denyReasons.push(
+        `Proposed refund would cause rolling 24-hour cumulative refunds (${projectedTotal}) to exceed limit ₹${(
+          maxCumulativeRefundPaise / 100
+        ).toFixed(2)}.`
       );
       return buildPolicyResult({
         outcomeStatus: "REJECTED_BY_POLICY",

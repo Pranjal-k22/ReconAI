@@ -11,7 +11,9 @@
   - Test: `70` rows (`2026-11-21 11:56:00+00:00` to `2026-11-29 20:10:00+00:00`)
 - **Configuration:** `IsolationForest(n_estimators=200, contamination=0.12, random_state=42)`
 - **Test Score Distribution:** min `0.0038`, median `0.0981`, p90 `0.2239`, max `0.9299`
-- **Test Flagged Rate:** `8.57%` (`64 LOW`, `4 MEDIUM`, `2 HIGH`)
+- **Test Flagged Rate:** `8.57%` (`6` of `70` test records flagged: `64 LOW`, `4 MEDIUM`, `2 HIGH`; `MEDIUM + HIGH = 6`, matching `model.predict == -1` exactly)
+- **Temporal & Leakage Check:** Chronological split verified strictly non-overlapping (`train_max <= val_min`, `val_max <= test_min`). `StandardScaler`, `IsolationForest`, and score normalization bounds (`minScore`, `maxScore`) are fitted strictly on `X_train`. Risk thresholds (`0.45`, `0.75`) are fixed constants (zero test-label tuning).
+- **Prediction-Time Feature Note:** `settlement_delay_hours` is only known **after** settlement occurs, so this model is scoped for **post-settlement reconciliation review**, not pre-settlement real-time authorization.
 - **Evaluation vs Synthetic Generator Labels (NOT real-world performance):**
   - Precision: `0.6667`
   - Recall: `0.4000`

@@ -14,13 +14,22 @@ from sklearn.ensemble import IsolationForest
 from sklearn.metrics import confusion_matrix, f1_score, precision_score, recall_score
 from sklearn.preprocessing import StandardScaler
 
-from features import (
-    FEATURE_COLUMNS,
-    categorize_risk,
-    normalize_decision_scores,
-    time_based_split,
-    validate_and_extract_features,
-)
+try:
+    from .features import (
+        FEATURE_COLUMNS,
+        categorize_risk,
+        normalize_decision_scores,
+        time_based_split,
+        validate_and_extract_features,
+    )
+except ImportError:
+    from features import (
+        FEATURE_COLUMNS,
+        categorize_risk,
+        normalize_decision_scores,
+        time_based_split,
+        validate_and_extract_features,
+    )
 
 
 def train_and_evaluate(

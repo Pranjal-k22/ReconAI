@@ -29,11 +29,12 @@ export default function EvaluationPage() {
     setLoading(true);
     setError(null);
     try {
-      const runsData = await getRuns({ limit: 1 });
-      const latestRun = runsData?.runs?.[0] || null;
+      const runsData = await getRuns({ limit: 20 });
+      const allRuns = runsData?.runs || [];
+      const latestRun = allRuns.find((r) => r.sourceMode === "SYNTHETIC") || null;
 
       if (!latestRun) {
-        setError("No reconciliation runs found to evaluate.");
+        setError("No synthetic benchmark runs found to evaluate against GroundTruth. Run a synthetic benchmark from Data Import first.");
         setLoading(false);
         return;
       }

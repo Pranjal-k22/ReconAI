@@ -62,6 +62,32 @@ const userAccountSchema = new mongoose.Schema(
     authVersion: {
       type: Number,
       default: 1
+    },
+    twoFactor: {
+      enabled: {
+        type: Boolean,
+        default: false
+      },
+      secretEnc: {
+        type: String,
+        default: null
+      },
+      pendingSecretEnc: {
+        type: String,
+        default: null
+      },
+      lastUsedStep: {
+        type: Number,
+        default: null
+      },
+      recoveryCodeHashes: {
+        type: [String],
+        default: []
+      },
+      enrolledAt: {
+        type: Date,
+        default: null
+      }
     }
   },
   {

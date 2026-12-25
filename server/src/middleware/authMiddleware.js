@@ -73,12 +73,44 @@ export async function authenticate(req, res, next) {
         verified.role = accountState.role;
         verified.tenantId = accountState.tenantId;
         verified.customerId = accountState.customerId;
-        verified.scopes = accountState.scopes;
+        const isEnrollOnlyToken = Array.isArray(verified.scopes) && verified.scopes.includes("2FA_ENROLL_ONLY");
+        verified.scopes = isEnrollOnlyToken ? ["2FA_ENROLL_ONLY"] : accountState.scopes;
       } else if (
         process.env.NODE_ENV !== "test" ||
         (mongoose.connection && mongoose.connection.readyState === 1)
       ) {
         return next(AppError.unauthorized("Account does not exist"));
+      }
+    }
+
+    // 2b. Optional opt-in mTLS verification for machine service principals (strictly env-gated)
+    if (
+      verified.identityType === IDENTITY_TYPES.SERVICE &&
+      process.env.MTLS_REQUIRED === "true"
+    ) {
+      const hasDirectMtls = Boolean(req.socket?.authorized);
+      const trustedProxyHeader =
+        process.env.MTLS_TRUST_PROXY_HEADERS === "true" &&
+        req.headers["x-client-cert-verify"] === "SUCCESS" &&
+        Boolean(req.headers["x-client-cert-fingerprint"]);
+      if (!hasDirectMtls && !trustedProxyHeader) {
+        return next(
+          AppError.unauthorized("Mutual TLS client certificate verification required for service principals")
+        );
+      }
+    }
+
+    // 2c. Restrict 2FA_ENROLL_ONLY tokens strictly to enrollment endpoints
+    if (Array.isArray(verified.scopes) && verified.scopes.includes("2FA_ENROLL_ONLY")) {
+      const fullPath = (req.originalUrl || req.path || "").split("?")[0];
+      const allowedEnrollPaths = new Set([
+        "/api/auth/2fa/enroll",
+        "/api/auth/2fa/verify-enrollment",
+        "/api/auth/logout",
+        "/api/auth/me"
+      ]);
+      if (!allowedEnrollPaths.has(fullPath)) {
+        return next(AppError.forbidden("Two-factor authentication enrollment required before accessing API resources"));
       }
     }
 

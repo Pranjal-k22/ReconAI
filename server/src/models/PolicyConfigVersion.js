@@ -80,7 +80,7 @@ const policyConfigVersionSchema = new mongoose.Schema(
           message: "maxSingleRefundPaise must be a positive safe integer"
         }
       },
-      // Plain meaning today: has no effect today. With currentCumulativeDailyPaise = 0 and maxSingleRefundPaise <= maxCumulativeRefundPaise, maxCumulativeRefundPaise never changes an outcome (Guard 7 single limit triggers first).
+      // Rolling 24-hour UTC cumulative refund limit across qualifying tenant refund records.
       maxCumulativeRefundPaise: {
         type: Number,
         required: [true, "maxCumulativeRefundPaise is required"],
