@@ -14,12 +14,19 @@ import { AppError } from "../../utils/AppError.js";
 
 export function getMlConfigStatus() {
   const env = getEnv();
-  const enabled = env.ML_ANOMALY_SCORING_ENABLED === true;
-  const configured = Boolean(env.ML_SERVICE_URL && env.ML_SERVICE_TOKEN);
+  const rawEnabled = process.env.ML_ANOMALY_SCORING_ENABLED;
+  const enabled =
+    rawEnabled !== undefined
+      ? String(rawEnabled).toLowerCase() === "true" || rawEnabled === "1"
+      : env.ML_ANOMALY_SCORING_ENABLED === true;
+  const url = process.env.ML_SERVICE_URL !== undefined ? process.env.ML_SERVICE_URL : env.ML_SERVICE_URL;
+  const token = process.env.ML_SERVICE_TOKEN !== undefined ? process.env.ML_SERVICE_TOKEN : env.ML_SERVICE_TOKEN;
+  const modelVersion = process.env.ML_MODEL_VERSION || env.ML_MODEL_VERSION || "isolation_forest_v1";
+  const configured = Boolean(url && token);
   return {
     enabled,
     configured,
-    modelVersion: env.ML_MODEL_VERSION || "isolation_forest_v1",
+    modelVersion,
     mode: enabled && configured ? "ACTIVE_ADVISORY" : "DISABLED_ADVISORY",
     advisoryOnly: true
   };
@@ -122,12 +129,14 @@ export async function scoreTransactionsWithMl({ tenantId, gatewayPaymentIds = []
   const timer = setTimeout(() => controller.abort(), env.ML_REQUEST_TIMEOUT_MS);
 
   try {
-    const endpoint = `${env.ML_SERVICE_URL.replace(/\/$/, "")}/v1/score`;
+    const baseUrl = process.env.ML_SERVICE_URL || env.ML_SERVICE_URL;
+    const serviceToken = process.env.ML_SERVICE_TOKEN || env.ML_SERVICE_TOKEN;
+    const endpoint = `${baseUrl.replace(/\/$/, "")}/v1/score`;
     const res = await fetcher(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-ML-Service-Token": env.ML_SERVICE_TOKEN
+        "X-ML-Service-Token": serviceToken
       },
       body: JSON.stringify({ modelVersion: status.modelVersion, items }),
       signal: controller.signal

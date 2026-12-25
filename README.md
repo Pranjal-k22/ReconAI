@@ -296,6 +296,15 @@ The operator workspace (`client`) provides a read-only investigation environment
 
 ---
 
+## ReconAI 2.0 Data Platform, Analytics & Optional ML
+
+- **CSV Data Pipeline (`/api/imports` & `/import`)**: 7-step streaming upload, validation, duplicate detection, preview-before-commit, idempotent commit, and explicit batch reconciliation for `MERCHANT_ORDERS`, `GATEWAY_PAYMENTS`, and `SETTLEMENTS` (exact string decimal-to-paise parsing, ignores CSV `tenantId` columns, `ADMIN`-only uploads).
+- **Safe CSV Exports (`/api/exports` & `/reports`)**: Tenant-scoped, audit-logged CSV downloads with RFC-4180 quoting and formula-injection neutralization.
+- **MongoDB Aggregation Analytics (`/api/analytics` & `/analytics`, `/transactions`, `/settlements`, `/fees`, `/ai-insights`)**: Real-time KPIs, volume trends, mismatch exposure, fee/tax deltas, settlement delays (strictly where timestamps exist), exception aging, and AI advisory vs human decision separation.
+- **Reproducible Dataset & Optional ML Anomaly Detection (`ml/` & `/api/ml` & `/ml-anomalies`)**: Seeded synthetic dataset generator (`server/scripts/generateAnalyticsDataset.js`) + chronological-split Python `IsolationForest` (`ml/src/train.py`, `ml/src/service.py`). Strictly advisory and **disabled by default** (`ML_ANOMALY_SCORING_ENABLED=false`).
+
+---
+
 ## Documentation Links
 
 ### Core & Hackathon Documents
@@ -322,6 +331,14 @@ The operator workspace (`client`) provides a read-only investigation environment
 - [Payment State Machine (`docs/reconai-2/PAYMENT_STATE_MACHINE.md`)](file:///c:/WEB%20DEVELOPMENT/ReconAI/docs/reconai-2/PAYMENT_STATE_MACHINE.md)
 - [Edge Case Policy Matrix (`docs/reconai-2/EDGE_CASE_POLICY_MATRIX.md`)](file:///c:/WEB%20DEVELOPMENT/ReconAI/docs/reconai-2/EDGE_CASE_POLICY_MATRIX.md)
 - [Role & Permission Matrix (`docs/reconai-2/ROLE_PERMISSION_MATRIX.md`)](file:///c:/WEB%20DEVELOPMENT/ReconAI/docs/reconai-2/ROLE_PERMISSION_MATRIX.md)
+- [Data Platform PRD (`docs/reconai-2/RECONAI_2_0_DATA_PLATFORM_PRD.md`)](file:///c:/WEB%20DEVELOPMENT/ReconAI/docs/reconai-2/RECONAI_2_0_DATA_PLATFORM_PRD.md)
+- [CSV Import Specification (`docs/reconai-2/CSV_IMPORT_SPECIFICATION.md`)](file:///c:/WEB%20DEVELOPMENT/ReconAI/docs/reconai-2/CSV_IMPORT_SPECIFICATION.md)
+- [Analytics Metrics Specification (`docs/reconai-2/ANALYTICS_METRICS_SPECIFICATION.md`)](file:///c:/WEB%20DEVELOPMENT/ReconAI/docs/reconai-2/ANALYTICS_METRICS_SPECIFICATION.md)
+- [Data Dictionary (`docs/reconai-2/DATA_DICTIONARY.md`)](file:///c:/WEB%20DEVELOPMENT/ReconAI/docs/reconai-2/DATA_DICTIONARY.md)
+- [ML Anomaly Detection (`docs/reconai-2/ML_ANOMALY_DETECTION.md`)](file:///c:/WEB%20DEVELOPMENT/ReconAI/docs/reconai-2/ML_ANOMALY_DETECTION.md)
+- [ML Model Card (`docs/reconai-2/ML_MODEL_CARD.md`)](file:///c:/WEB%20DEVELOPMENT/ReconAI/docs/reconai-2/ML_MODEL_CARD.md)
+- [Data Pipeline Architecture (`docs/reconai-2/DATA_PIPELINE_ARCHITECTURE.md`)](file:///c:/WEB%20DEVELOPMENT/ReconAI/docs/reconai-2/DATA_PIPELINE_ARCHITECTURE.md)
+- [Deployment & Runbook (`docs/reconai-2/DEPLOYMENT_AND_RUNBOOK.md`)](file:///c:/WEB%20DEVELOPMENT/ReconAI/docs/reconai-2/DEPLOYMENT_AND_RUNBOOK.md)
 
 ---
 

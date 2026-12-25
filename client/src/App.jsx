@@ -16,6 +16,13 @@ import AuditTrailPage from "./pages/AuditTrailPage";
 import ImportDataPage from "./pages/ImportDataPage";
 import RazorpaySyncPage from "./pages/RazorpaySyncPage";
 import EvaluationPage from "./pages/EvaluationPage";
+import AnalyticsOverviewPage from "./pages/AnalyticsOverviewPage";
+import TransactionsPage from "./pages/TransactionsPage";
+import SettlementsAnalyticsPage from "./pages/SettlementsAnalyticsPage";
+import FeesTaxesPage from "./pages/FeesTaxesPage";
+import AiInsightsPage from "./pages/AiInsightsPage";
+import MlAnomaliesPage from "./pages/MlAnomaliesPage";
+import ReportsPage from "./pages/ReportsPage";
 import CasesListPage from "./pages/CasesListPage";
 import CaseDetailPage from "./pages/CaseDetailPage";
 import MyClaimsPage from "./pages/MyClaimsPage";
@@ -46,6 +53,13 @@ export default function App() {
                 <Route path="import" element={<ImportDataPage />} />
                 <Route path="razorpay" element={<RazorpaySyncPage />} />
                 <Route path="evaluation" element={<EvaluationPage />} />
+                <Route path="analytics" element={<AnalyticsOverviewPage />} />
+                <Route path="transactions" element={<TransactionsPage />} />
+                <Route path="settlements" element={<SettlementsAnalyticsPage />} />
+                <Route path="fees" element={<FeesTaxesPage />} />
+                <Route path="ai-insights" element={<AiInsightsPage />} />
+                <Route path="ml-anomalies" element={<MlAnomaliesPage />} />
+                <Route path="reports" element={<ReportsPage />} />
                 <Route
                   path="my-claims"
                   element={
@@ -70,6 +84,13 @@ export default function App() {
                 <Route path="/import" element={<ImportDataPage />} />
                 <Route path="/razorpay" element={<RazorpaySyncPage />} />
                 <Route path="/evaluation" element={<EvaluationPage />} />
+                <Route path="/analytics" element={<AnalyticsOverviewPage />} />
+                <Route path="/transactions" element={<TransactionsPage />} />
+                <Route path="/settlements" element={<SettlementsAnalyticsPage />} />
+                <Route path="/fees" element={<FeesTaxesPage />} />
+                <Route path="/ai-insights" element={<AiInsightsPage />} />
+                <Route path="/ml-anomalies" element={<MlAnomaliesPage />} />
+                <Route path="/reports" element={<ReportsPage />} />
                 <Route
                   path="/my-claims"
                   element={
