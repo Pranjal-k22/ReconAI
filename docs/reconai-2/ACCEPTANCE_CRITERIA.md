@@ -1,6 +1,6 @@
 # ReconAI 2.0 — Measurable Acceptance Criteria & Verification Framework
 
-> **DOCUMENT STATUS: GATES 1–13 IMPLEMENTED & VERIFIED (STAGE 6b COMPLETED: 979 TESTS PASSING, 0 ERRORS)**
+> **DOCUMENT STATUS: GATES 1–13 IMPLEMENTED & VERIFIED (POST-REMEDIATION: 1,058 TESTS PASSING ACROSS 107 FILES, 0 FAILURES)**
 > *Gates 1–7 verified across Stages 1–5b. Gate 8–11 (Two-Person Policy Governance & Limits) verified in Stage 4b. Gate 12 (Material-State Classification Hash & Precedence Invariants) verified in Stage 6a. Gate 13 (Read-Only Operator Workspace with Token-Only Multi-Tenant Scoping) verified in Stage 6b with automated client tests, server contract tests, and headless browser CDP verification.*
 
 ---
@@ -120,4 +120,4 @@ ReconAI 2.0 defines explicit operational metrics for its autonomous payment cont
 
 ### Gate 13: Read-Only Operator Workspace & Token-Only Multi-Tenant Scoping (Stage 6B)
 - **Criterion**: The operator workspace client must be strictly read-only by construction (zero mutation exports; zero mutation buttons; zero POST/PUT/PATCH/DELETE requests issued). All tenant scoping must derive exclusively from verified server-side JWT claims; client interceptors must strip all `x-tenant-id` headers and URL tenant parameters. Roles must be strictly enforced via `RoleGuard` (Admin/Shop/Auditor allowed; Customer blocked inline without API calls). All dynamic text must render safely as string literals (zero `dangerouslySetInnerHTML`), and money amounts must format via pure integer paise arithmetic.
-- **Measurement**: 100% pass rate across client Vitest suites (26 tests); server contract suites (7 tests); headless browser CDP verification (9 screenshots); zero non-GET workspace requests verified in browser network audit log.
+- **Measurement**: 100% pass rate across client Vitest suites (49 tests across 7 files); server contract suite (9 tests); headless browser CDP verification; zero hardcoded credentials in production bundle.

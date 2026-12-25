@@ -167,8 +167,8 @@ describe("CaseDetailPage Client Component Invariants", () => {
           modelUsed: "FALLBACK_DETERMINISTIC",
           customerPerspective: { perspective: "Customer perspective text" },
           shopPerspective: { perspective: "Shop perspective text" },
-          investigatorFindings: { perspective: "Investigator findings text" },
-          resolutionProposal: { suggestedAction: "Hold recommended" },
+          investigatorFindings: { reasoningSummary: "Investigator findings text", conflictsAndContradictions: ["Order cancelled after capture"] },
+          resolutionProposal: { suggestedNextStep: "ADVISORY_SAFE_HOLD_FOR_HUMAN_REVIEW", proposalSummary: "Hold recommended" },
           durationMs: 42
         }
       ]
@@ -195,9 +195,12 @@ describe("CaseDetailPage Client Component Invariants", () => {
     expect(screen.getByText("3. Forensic Investigator")).toBeInTheDocument();
     expect(screen.getByText("4. Resolution Proposal")).toBeInTheDocument();
 
-    // Verify "Advisory only" badges
-    const advisoryBadges = screen.getAllByText("Advisory only");
+    // Verify advisory badges clearly mark non-authoritative status
+    const advisoryBadges = screen.getAllByText(/ADVISORY ONLY — NOT FINANCIAL AUTHORIZATION/i);
     expect(advisoryBadges.length).toBe(4);
+    expect(screen.getByText("Investigator findings text")).toBeInTheDocument();
+    expect(screen.getByText("ADVISORY_SAFE_HOLD_FOR_HUMAN_REVIEW")).toBeInTheDocument();
+    expect(screen.getByText("Hold recommended")).toBeInTheDocument();
   });
 
   it("admin action buttons are visible strictly to ADMIN; completely absent for SHOP, AUDITOR, and CUSTOMER", async () => {
@@ -331,8 +334,8 @@ describe("CaseDetailPage Client Component Invariants", () => {
         modelUsed: "MOCKED_GEMINI_TEST",
         customerPerspective: { perspective: "Customer claim advisory notes" },
         shopPerspective: { perspective: "Merchant confirmed advisory notes" },
-        investigatorFindings: { perspective: "Forensic check notes" },
-        resolutionProposal: { suggestedAction: "Hold recommended by AI" },
+        investigatorFindings: { reasoningSummary: "Forensic check notes" },
+        resolutionProposal: { suggestedNextStep: "ADVISORY_SAFE_HOLD_FOR_HUMAN_REVIEW", proposalSummary: "Hold recommended by AI" },
         durationMs: 95
       }
     });

@@ -1,19 +1,31 @@
 import React, { useEffect, useState } from "react";
 import { getIntegrationStatus } from "../../api/integrationApi";
+import { useAuth } from "../../context/AuthContext";
 import { Badge } from "../common/Badge";
 
 export function IntegrationStatus() {
+  const { isAuthenticated, loading: authLoading, user } = useAuth();
   const [status, setStatus] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+
+  const canQueryStatus =
+    isAuthenticated && (user?.role === "ADMIN" || user?.role === "SHOP");
 
   useEffect(() => {
+    if (authLoading || !canQueryStatus) {
+      setStatus(null);
+      setLoading(false);
+      return;
+    }
+
     let isMounted = true;
+    setLoading(true);
     async function fetchStatus() {
       try {
         const data = await getIntegrationStatus();
         if (isMounted) setStatus(data);
-      } catch (err) {
-        // Safe fallback
+      } catch {
+        if (isMounted) setStatus(null);
       } finally {
         if (isMounted) setLoading(false);
       }
@@ -22,7 +34,11 @@ export function IntegrationStatus() {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [authLoading, canQueryStatus]);
+
+  if (authLoading || !canQueryStatus) {
+    return null;
+  }
 
   if (loading || !status) {
     return (

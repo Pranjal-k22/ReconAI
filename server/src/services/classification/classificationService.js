@@ -32,6 +32,35 @@ export function redactClassificationResponse(record) {
 }
 
 /**
+ * Computes whether a persisted EvidenceRecord matches the current material DB state.
+ * Returns true (stale), false (current), or null (indeterminate/unavailable).
+ */
+export async function computeClassificationFreshness({ tenantId, caseId, evidenceRecord }) {
+  if (!evidenceRecord) return null;
+  try {
+    const { recordHash, outcome } = await buildClassifierContext({
+      tenantId: String(tenantId).trim(),
+      caseId: String(caseId).trim()
+    });
+    const storedRecordHash =
+      evidenceRecord.recordHash ||
+      (evidenceRecord.evaluationKey ? evidenceRecord.evaluationKey.slice(evidenceRecord.evaluationKey.lastIndexOf(":") + 1) : null);
+    return isClassificationStale({
+      storedRecordHash,
+      storedOutcome: {
+        scenarioId: evidenceRecord.scenarioId,
+        safeHoldCode: evidenceRecord.safeHoldCode,
+        reasonCode: evidenceRecord.reasonCode
+      },
+      currentRecordHash: recordHash,
+      currentOutcome: outcome
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Executes authoritative, database-driven evidence classification for a payment case.
  *
  * Rules:
@@ -150,7 +179,7 @@ export async function classifyCase({ tenantId, caseId, actor }) {
       action: "EVIDENCE_CLASSIFIED",
       entityType: "PaymentCase",
       entityId: cleanCaseId,
-      actorId: actor?.id || actor?.userId || actor?.actorId || "SYSTEM",
+      actorId: actor?.sub || actor?.id || actor?.userId || actor?.actorId || "SYSTEM",
       actorType: actor?.role === "ADMIN" ? "HUMAN" : "SYSTEM",
       metadata: {
         recordId: evidenceRecord.recordId,

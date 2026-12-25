@@ -426,7 +426,7 @@ However, introducing mutation capabilities into the UI carries substantial risks
    - Managed by `investigationCostGuard.js` and persisted in MongoDB (`InvestigationRateLimit` model in `investigationratelimits` collection).
    - Compound index `{ key: 1, windowStart: 1 }` with MongoDB TTL expiration on `expiresAt`.
    - Restarts do not reset usage counters.
-   - Enforces per-admin hourly limit (`AI_INVESTIGATION_HOURLY_ADMIN_LIMIT`, default 20), per-tenant hourly limit (`AI_INVESTIGATION_HOURLY_TENANT_LIMIT`, default 50), and daily caps (`AI_INVESTIGATION_DAILY_ADMIN_LIMIT`, `AI_INVESTIGATION_DAILY_TENANT_LIMIT`).
+   - Enforces per-admin hourly limit (`INVESTIGATION_LIMIT_ADMIN_HOURLY`, default 10), per-tenant hourly limit (`INVESTIGATION_LIMIT_TENANT_HOURLY`, default 30), and daily caps (`INVESTIGATION_LIMIT_ADMIN_DAILY` default 50, `INVESTIGATION_LIMIT_TENANT_DAILY` default 150). Setting any limit to `0` fails closed (HTTP 429).
    - Rate limit violations return `HTTP 429 Rate Limit Exceeded`.
 5. **Fail-Closed Audit Logging**:
    - Both actions write immutable audit entries (`CASE_CLASSIFIED` and `INVESTIGATION_PERFORMED`).

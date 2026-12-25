@@ -6,7 +6,7 @@ import { AppError } from "../../utils/AppError.js";
 /**
  * Creates formal ExceptionCase documents for all results requiring review in a run.
  */
-export async function createExceptionsForRun(runId, results = []) {
+export async function createExceptionsForRun(runId, results = [], tenantId = null) {
   if (!runId || !Array.isArray(results)) return [];
 
   const reviewResults = results.filter((r) => r.requiresReview || r.classification !== "MATCHED");
@@ -22,6 +22,7 @@ export async function createExceptionsForRun(runId, results = []) {
 
     return {
       exceptionId: `EXC-${runId.replace("RUN-", "")}-${res.merchantOrderId}`,
+      tenantId,
       runId,
       resultId: res.resultId,
       merchantOrderId: res.merchantOrderId,
@@ -45,8 +46,12 @@ export async function createExceptionsForRun(runId, results = []) {
 /**
  * Retrieves an ExceptionCase by exceptionId along with its associated ReconciliationResult.
  */
-export async function getExceptionById(exceptionId) {
-  const exc = await ExceptionCase.findOne({ exceptionId }).lean();
+export async function getExceptionById(exceptionId, tenantId = null) {
+  const query = { exceptionId };
+  if (tenantId) {
+    query.tenantId = String(tenantId).trim();
+  }
+  const exc = await ExceptionCase.findOne(query).lean();
   if (!exc) {
     throw AppError.notFound(`ExceptionCase not found for exceptionId '${exceptionId}'`);
   }
@@ -69,18 +74,22 @@ export async function listExceptions({
   runId,
   merchantOrderId,
   page = 1,
-  limit = 50
+  limit = 50,
+  tenantId = null
 } = {}) {
   const query = {};
 
+  if (tenantId) query.tenantId = String(tenantId).trim();
   if (status) query.status = status;
   if (type) query.type = type;
   if (severity) query.severity = severity;
   if (runId) query.runId = runId;
   if (merchantOrderId) query.merchantOrderId = merchantOrderId;
 
-  const p = Math.max(1, parseInt(page, 10) || 1);
-  const l = Math.min(100, Math.max(1, parseInt(limit, 10) || 50));
+  const safePage = Number(page);
+  const safeLimit = Number(limit);
+  const p = Number.isInteger(safePage) && safePage >= 1 ? safePage : 1;
+  const l = Number.isInteger(safeLimit) && safeLimit >= 1 ? Math.min(100, safeLimit) : 50;
   const skip = (p - 1) * l;
 
   const [exceptions, total] = await Promise.all([
@@ -100,10 +109,11 @@ export async function listExceptions({
 }
 
 /**
- * Computes high-level summary stats for all exceptions.
+ * Computes high-level summary stats for exceptions within tenant scope.
  */
-export async function getExceptionsSummary() {
-  const exceptions = await ExceptionCase.find().lean();
+export async function getExceptionsSummary(tenantId = null) {
+  const query = tenantId ? { tenantId: String(tenantId).trim() } : {};
+  const exceptions = await ExceptionCase.find(query).lean();
 
   let totalOpen = 0;
   let underReview = 0;

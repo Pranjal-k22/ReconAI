@@ -3,13 +3,21 @@ import { createRunSchema } from "../validators/reconciliationValidators.js";
 import * as reconciliationService from "../services/reconciliation/reconciliationService.js";
 import * as evaluationService from "../services/evaluation/evaluationService.js";
 
+function resolveScope(req) {
+  return req.tenantFilter || null;
+}
+
 /**
  * POST /api/reconciliation/runs
  * Executes a batch reconciliation run.
  */
 export const createRun = asyncHandler(async (req, res) => {
   const validated = createRunSchema.parse(req.body);
-  const run = await reconciliationService.runReconciliationBatch(validated);
+  const run = await reconciliationService.runReconciliationBatch({
+    ...validated,
+    tenantId: resolveScope(req),
+    actorId: req.user?.sub || req.user?.userId || "system-orchestrator"
+  });
 
   res.status(201).json({
     success: true,
@@ -23,7 +31,11 @@ export const createRun = asyncHandler(async (req, res) => {
  */
 export const listRuns = asyncHandler(async (req, res) => {
   const { page, limit } = req.query;
-  const data = await reconciliationService.listReconciliationRuns({ page, limit });
+  const data = await reconciliationService.listReconciliationRuns({
+    page,
+    limit,
+    tenantId: resolveScope(req)
+  });
 
   res.status(200).json({
     success: true,
@@ -37,7 +49,7 @@ export const listRuns = asyncHandler(async (req, res) => {
  */
 export const getRun = asyncHandler(async (req, res) => {
   const { runId } = req.params;
-  const run = await reconciliationService.getReconciliationRunById(runId);
+  const run = await reconciliationService.getReconciliationRunById(runId, resolveScope(req));
 
   res.status(200).json({
     success: true,
@@ -58,7 +70,8 @@ export const getRunResults = asyncHandler(async (req, res) => {
     requiresReview,
     resolutionStatus,
     page,
-    limit
+    limit,
+    tenantId: resolveScope(req)
   });
 
   res.status(200).json({
@@ -73,7 +86,7 @@ export const getRunResults = asyncHandler(async (req, res) => {
  */
 export const getRunMetrics = asyncHandler(async (req, res) => {
   const { runId } = req.params;
-  const metrics = await reconciliationService.getRunMetrics(runId);
+  const metrics = await reconciliationService.getRunMetrics(runId, resolveScope(req));
 
   res.status(200).json({
     success: true,
@@ -88,6 +101,8 @@ export const getRunMetrics = asyncHandler(async (req, res) => {
 export const getRunEvaluation = asyncHandler(async (req, res) => {
   const { runId } = req.params;
   const { datasetVersion } = req.query;
+  // Ensure caller owns the run before evaluating
+  await reconciliationService.getReconciliationRunById(runId, resolveScope(req));
 
   const evaluation = await evaluationService.evaluateReconciliationRun(runId, datasetVersion);
 

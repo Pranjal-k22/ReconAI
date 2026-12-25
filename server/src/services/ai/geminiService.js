@@ -83,6 +83,7 @@ export async function executeGeminiInvestigation({
   systemInstruction,
   promptText,
   timeoutMs = DEFAULT_TIMEOUT_MS,
+  responseSchema = null,
   _aiClient = null // optional injected client for testing/mocking
 }) {
   if (!isGeminiConfigured() && !_aiClient && !_globalMockAiClient) {
@@ -95,7 +96,7 @@ export async function executeGeminiInvestigation({
   const modelName = getGeminiModel();
   const startTime = Date.now();
 
-  const jsonSchemaConfig = {
+  const defaultJsonSchemaConfig = {
     type: "OBJECT",
     properties: {
       summary: { type: "STRING" },
@@ -119,6 +120,8 @@ export async function executeGeminiInvestigation({
     },
     required: ["summary", "likelyCause", "evidence", "recommendedNextStep", "riskNotes"]
   };
+
+  const jsonSchemaConfig = responseSchema || defaultJsonSchemaConfig;
 
   const executeAttempt = async () => {
     let aiClient = _aiClient || _globalMockAiClient;
@@ -210,7 +213,9 @@ export async function executeGeminiInvestigation({
 
   return {
     rawOutput: parsedJson,
+    analysis: parsedJson,
     durationMs,
-    model: modelName
+    model: modelName,
+    modelUsed: modelName
   };
 }

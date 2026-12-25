@@ -12,7 +12,9 @@ export const RATE_LIMIT_SCOPES = Object.freeze([
   "ADMIN_HOURLY",
   "ADMIN_DAILY",
   "TENANT_HOURLY",
-  "TENANT_DAILY"
+  "TENANT_DAILY",
+  "CLAIM_HOURLY",
+  "CLAIM_DAILY"
 ]);
 
 const investigationRateLimitSchema = new mongoose.Schema(
@@ -20,9 +22,7 @@ const investigationRateLimitSchema = new mongoose.Schema(
     key: {
       type: String,
       required: [true, "key is required"],
-      unique: true,
-      trim: true,
-      index: true
+      trim: true
     },
     scope: {
       type: String,

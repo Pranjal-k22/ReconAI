@@ -122,6 +122,7 @@ describe("Reconciliation REST API Routes", () => {
       exceptionDetection: { precision: 1.0, recall: 1.0, f1Score: 1.0 }
     };
 
+    vi.spyOn(reconciliationService, "getReconciliationRunById").mockResolvedValue({ runId: "RUN-001" });
     vi.spyOn(evaluationService, "evaluateReconciliationRun").mockResolvedValue(mockEvaluation);
 
     const res = await request(app)

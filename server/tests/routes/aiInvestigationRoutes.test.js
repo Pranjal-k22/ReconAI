@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import request from "supertest";
 import app from "../../src/app.js";
 import * as exceptionInvestigator from "../../src/services/ai/exceptionInvestigator.js";
+import * as exceptionService from "../../src/services/exceptions/exceptionService.js";
+import * as costGuard from "../../src/services/ai/investigationCostGuard.js";
 import { AppError } from "../../src/utils/AppError.js";
 import { signUserToken, ROLES } from "../../src/services/auth/tokenService.js";
 
@@ -37,7 +39,14 @@ describe("AI Investigation API Routes (POST /api/exceptions/:exceptionId/investi
       }
     };
 
-    vi.spyOn(exceptionInvestigator, "investigateException").mockResolvedValue(mockInvestigation);
+    vi.spyOn(exceptionService, "getExceptionById").mockResolvedValue({
+      exceptionId: "EXC-ROUTE-001",
+      tenantId: "tenant_default"
+    });
+    vi.spyOn(costGuard, "reserveInvestigationCostSlot").mockResolvedValue({ allowed: true });
+    const investigateSpy = vi
+      .spyOn(exceptionInvestigator, "investigateException")
+      .mockResolvedValue(mockInvestigation);
 
     const res = await request(app)
       .post("/api/exceptions/EXC-ROUTE-001/investigate")
@@ -45,6 +54,10 @@ describe("AI Investigation API Routes (POST /api/exceptions/:exceptionId/investi
       .send({ actorId: "test-api-reviewer" });
 
     expect(res.status).toBe(200);
+    expect(investigateSpy).toHaveBeenCalledWith({
+      exceptionId: "EXC-ROUTE-001",
+      actorId: "usr_admin_ai_investigate"
+    });
     expect(res.body.success).toBe(true);
     expect(res.body.data.exceptionId).toBe("EXC-ROUTE-001");
     expect(res.body.data.source).toBe("FALLBACK");
@@ -53,6 +66,9 @@ describe("AI Investigation API Routes (POST /api/exceptions/:exceptionId/investi
   });
 
   it("POST /api/exceptions/:exceptionId/investigate should return 404 for non-existent exception", async () => {
+    vi.spyOn(exceptionService, "getExceptionById").mockRejectedValue(
+      AppError.notFound("ExceptionCase not found for exceptionId 'EXC-NONEXISTENT'")
+    );
     vi.spyOn(exceptionInvestigator, "investigateException").mockRejectedValue(
       AppError.notFound("ExceptionCase not found for exceptionId 'EXC-NONEXISTENT'")
     );

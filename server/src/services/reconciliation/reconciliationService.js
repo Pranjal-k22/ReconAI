@@ -53,7 +53,9 @@ export async function runReconciliationBatch({
   name = "Reconciliation Run",
   sourceMode = "SYNTHETIC",
   importBatchId = "BATCH-DEMO-V1",
-  datasetVersion = "RECONAI_DEMO_V1"
+  datasetVersion = "RECONAI_DEMO_V1",
+  tenantId = null,
+  actorId = "system-orchestrator"
 } = {}) {
   if (sourceMode !== "SYNTHETIC") {
     throw AppError.badRequest(`Source mode '${sourceMode}' is not supported yet. Only 'SYNTHETIC' mode is implemented.`);
@@ -64,6 +66,7 @@ export async function runReconciliationBatch({
   // 1. Create PENDING run document
   const runDoc = await ReconciliationRun.create({
     runId,
+    tenantId,
     name,
     sourceMode,
     status: "PENDING",
@@ -77,8 +80,9 @@ export async function runReconciliationBatch({
 
   // 2. Log RECONCILIATION_STARTED audit event
   await createAuditEvent({
-    actorType: "SYSTEM",
-    actorId: "system-orchestrator",
+    actorType: actorId && actorId !== "system-orchestrator" ? "HUMAN" : "SYSTEM",
+    actorId,
+    tenantId,
     action: "RECONCILIATION_STARTED",
     entityType: "ReconciliationRun",
     entityId: runId,
@@ -138,7 +142,7 @@ export async function runReconciliationBatch({
     await ReconciliationResult.insertMany(resultDocs);
 
     // 7. Create formal ExceptionCase records for all anomaly results
-    const createdExceptions = await createExceptionsForRun(runId, resultDocs);
+    const createdExceptions = await createExceptionsForRun(runId, resultDocs, tenantId);
 
     // 8. Prepare batch audit events (MATCH_CREATED and EXCEPTION_CREATED)
     const auditEvents = [];
@@ -151,6 +155,7 @@ export async function runReconciliationBatch({
           action: "MATCH_CREATED",
           entityType: "ReconciliationResult",
           entityId: res.resultId,
+          tenantId,
           runId,
           metadata: {
             merchantOrderId: res.merchantOrderId,
@@ -169,6 +174,7 @@ export async function runReconciliationBatch({
         action: "EXCEPTION_CREATED",
         entityType: "ExceptionCase",
         entityId: exc.exceptionId,
+        tenantId,
         runId,
         metadata: {
           resultId: exc.resultId,
@@ -203,6 +209,7 @@ export async function runReconciliationBatch({
     await createAuditEvent({
       actorType: "SYSTEM",
       actorId: "system-orchestrator",
+      tenantId,
       action: "RECONCILIATION_COMPLETED",
       entityType: "ReconciliationRun",
       entityId: runId,
@@ -229,6 +236,7 @@ export async function runReconciliationBatch({
     await createAuditEvent({
       actorType: "SYSTEM",
       actorId: "system-orchestrator",
+      tenantId,
       action: "RECONCILIATION_COMPLETED", // or log error metadata
       entityType: "ReconciliationRun",
       entityId: runId,
@@ -241,10 +249,14 @@ export async function runReconciliationBatch({
 }
 
 /**
- * Fetch a reconciliation run by runId.
+ * Fetch a reconciliation run by runId with optional tenant scoping.
  */
-export async function getReconciliationRunById(runId) {
-  const run = await ReconciliationRun.findOne({ runId }).lean();
+export async function getReconciliationRunById(runId, tenantId = null) {
+  const query = { runId };
+  if (tenantId) {
+    query.tenantId = String(tenantId).trim();
+  }
+  const run = await ReconciliationRun.findOne(query).lean();
   if (!run) {
     throw AppError.notFound(`Reconciliation run not found for runId '${runId}'`);
   }
@@ -252,16 +264,23 @@ export async function getReconciliationRunById(runId) {
 }
 
 /**
- * List reconciliation runs with pagination.
+ * List reconciliation runs with pagination and optional tenant scoping.
  */
-export async function listReconciliationRuns({ page = 1, limit = 20 } = {}) {
-  const p = Math.max(1, parseInt(page, 10) || 1);
-  const l = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
+export async function listReconciliationRuns({ page = 1, limit = 20, tenantId = null } = {}) {
+  const safePage = Number(page);
+  const safeLimit = Number(limit);
+  const p = Number.isInteger(safePage) && safePage >= 1 ? safePage : 1;
+  const l = Number.isInteger(safeLimit) && safeLimit >= 1 ? Math.min(100, safeLimit) : 20;
   const skip = (p - 1) * l;
 
+  const query = {};
+  if (tenantId) {
+    query.tenantId = String(tenantId).trim();
+  }
+
   const [runs, total] = await Promise.all([
-    ReconciliationRun.find().sort({ createdAt: -1 }).skip(skip).limit(l).lean(),
-    ReconciliationRun.countDocuments()
+    ReconciliationRun.find(query).sort({ createdAt: -1 }).skip(skip).limit(l).lean(),
+    ReconciliationRun.countDocuments(query)
   ]);
 
   return {
@@ -278,8 +297,8 @@ export async function listReconciliationRuns({ page = 1, limit = 20 } = {}) {
 /**
  * Fetch results for a reconciliation run with filters and pagination.
  */
-export async function getRunResults(runId, { classification, requiresReview, resolutionStatus, page = 1, limit = 50 } = {}) {
-  await getReconciliationRunById(runId); // Ensures run exists
+export async function getRunResults(runId, { classification, requiresReview, resolutionStatus, page = 1, limit = 50, tenantId = null } = {}) {
+  await getReconciliationRunById(runId, tenantId); // Ensures run exists and belongs to tenant
 
   const query = { runId };
   if (classification) query.classification = classification;
@@ -288,8 +307,10 @@ export async function getRunResults(runId, { classification, requiresReview, res
   }
   if (resolutionStatus) query.resolutionStatus = resolutionStatus;
 
-  const p = Math.max(1, parseInt(page, 10) || 1);
-  const l = Math.min(100, Math.max(1, parseInt(limit, 10) || 50));
+  const safePage = Number(page);
+  const safeLimit = Number(limit);
+  const p = Number.isInteger(safePage) && safePage >= 1 ? safePage : 1;
+  const l = Number.isInteger(safeLimit) && safeLimit >= 1 ? Math.min(100, safeLimit) : 50;
   const skip = (p - 1) * l;
 
   const [results, total] = await Promise.all([
@@ -311,7 +332,7 @@ export async function getRunResults(runId, { classification, requiresReview, res
 /**
  * Fetch operational metrics for a run.
  */
-export async function getRunMetrics(runId) {
-  const run = await getReconciliationRunById(runId);
+export async function getRunMetrics(runId, tenantId = null) {
+  const run = await getReconciliationRunById(runId, tenantId);
   return run.metrics || {};
 }

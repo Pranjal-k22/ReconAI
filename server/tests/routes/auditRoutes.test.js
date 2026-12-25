@@ -7,7 +7,8 @@ import { signUserToken, ROLES } from "../../src/services/auth/tokenService.js";
 describe("Audit REST API Routes & Append-Only Guarantees", () => {
   const auditorToken = signUserToken({
     userId: "usr_auditor_test",
-    role: ROLES.AUDITOR
+    role: ROLES.AUDITOR,
+    tenantId: "tenant_audit_test"
   });
 
   beforeEach(() => {

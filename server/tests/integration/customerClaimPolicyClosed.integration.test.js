@@ -14,6 +14,7 @@ import { EvidenceRecord } from "../../src/models/EvidenceRecord.js";
 import { PaymentLifecycleEvent } from "../../src/models/PaymentLifecycleEvent.js";
 import { RefundReservation } from "../../src/models/RefundReservation.js";
 import { signUserToken, ROLES } from "../../src/services/auth/tokenService.js";
+import { seedAndSignTestUser } from "../helpers/testAuthHelper.js";
 import { proposePolicyConfig, approvePolicyConfig } from "../../src/services/policy/policyConfigService.js";
 import { evaluateAndSimulateResolution } from "../../src/services/policy/dryRunSimulatorService.js";
 import { dispatchSandboxAction } from "../../src/services/policy/providerDispatchService.js";
@@ -49,14 +50,14 @@ describe("B4: Customer Claim Policy & Dispatch Stay Closed E2E (Real MongoDB)", 
     await RefundReservation.syncIndexes();
     await PaymentLifecycleEvent.syncIndexes();
 
-    customerToken = signUserToken({
+    customerToken = await seedAndSignTestUser({
       userId: "usr_cust_policy_01",
       role: ROLES.CUSTOMER,
       tenantId: TENANT_ID,
       customerId: CUSTOMER_ID
     });
 
-    adminToken = signUserToken({
+    adminToken = await seedAndSignTestUser({
       userId: "usr_admin_global_policy",
       role: ROLES.ADMIN,
       tenantId: null
@@ -88,7 +89,10 @@ describe("B4: Customer Claim Policy & Dispatch Stay Closed E2E (Real MongoDB)", 
     await ProviderOperation.deleteMany({ tenantId: TENANT_ID });
     await PolicyDecision.deleteMany({ tenantId: TENANT_ID });
     await PolicyConfigVersion.deleteMany({ tenantId: TENANT_ID });
-    await UserAccount.deleteMany({ tenantId: TENANT_ID });
+    await UserAccount.deleteMany({
+      tenantId: TENANT_ID,
+      userId: { $nin: ["usr_cust_policy_01", "usr_admin_global_policy"] }
+    });
     await EvidenceRecord.deleteMany({ tenantId: TENANT_ID });
     await PaymentLifecycleEvent.deleteMany({ tenantId: TENANT_ID });
     await RefundReservation.deleteMany({ tenantId: TENANT_ID });

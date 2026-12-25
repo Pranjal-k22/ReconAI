@@ -272,6 +272,10 @@ export function clearInMemoryAccounts() {
  * Provisions default demo accounts in the persistent database if not already present.
  */
 export async function initDefaultAccounts() {
+  if (process.env.NODE_ENV === "production") {
+    throw AppError.forbidden("Default demo accounts cannot be provisioned in production");
+  }
+
   const defaultAccounts = [
     {
       userId: "usr_admin_01",

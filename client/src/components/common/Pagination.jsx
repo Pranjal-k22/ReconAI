@@ -5,7 +5,10 @@ import { Button } from "./Button";
 export function Pagination({ pagination, onPageChange }) {
   if (!pagination) return null;
 
-  const { page = 1, limit = 10, totalRecords = 0, totalPages = 1 } = pagination;
+  const page = pagination.page ?? 1;
+  const limit = pagination.limit ?? 10;
+  const totalRecords = pagination.total ?? pagination.totalRecords ?? 0;
+  const totalPages = pagination.pages ?? pagination.totalPages ?? (limit > 0 ? Math.ceil(totalRecords / limit) : 1);
 
   const startRecord = totalRecords === 0 ? 0 : (page - 1) * limit + 1;
   const endRecord = Math.min(page * limit, totalRecords);

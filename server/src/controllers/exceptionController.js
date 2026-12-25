@@ -3,6 +3,11 @@ import { humanDecisionSchema, investigateRequestSchema } from "../validators/exc
 import * as exceptionService from "../services/exceptions/exceptionService.js";
 import * as humanReviewService from "../services/exceptions/humanReviewService.js";
 import * as exceptionInvestigator from "../services/ai/exceptionInvestigator.js";
+import { reserveInvestigationCostSlot } from "../services/ai/investigationCostGuard.js";
+
+function resolveScope(req) {
+  return req.tenantFilter || null;
+}
 
 /**
  * GET /api/exceptions
@@ -18,7 +23,8 @@ export const listExceptions = asyncHandler(async (req, res) => {
     runId,
     merchantOrderId,
     page,
-    limit
+    limit,
+    tenantId: resolveScope(req)
   });
 
   res.status(200).json({
@@ -29,10 +35,10 @@ export const listExceptions = asyncHandler(async (req, res) => {
 
 /**
  * GET /api/exceptions/summary
- * Retrieves aggregate summary metrics for all exceptions.
+ * Retrieves aggregate summary metrics for exceptions within caller's scope.
  */
 export const getSummary = asyncHandler(async (req, res) => {
-  const summary = await exceptionService.getExceptionsSummary();
+  const summary = await exceptionService.getExceptionsSummary(resolveScope(req));
 
   res.status(200).json({
     success: true,
@@ -46,7 +52,7 @@ export const getSummary = asyncHandler(async (req, res) => {
  */
 export const getException = asyncHandler(async (req, res) => {
   const { exceptionId } = req.params;
-  const exc = await exceptionService.getExceptionById(exceptionId);
+  const exc = await exceptionService.getExceptionById(exceptionId, resolveScope(req));
 
   res.status(200).json({
     success: true,
@@ -57,16 +63,19 @@ export const getException = asyncHandler(async (req, res) => {
 /**
  * PATCH /api/exceptions/:exceptionId/decision
  * Applies a human review decision to an exception.
+ * Actor identity is ALWAYS derived from the verified token principal.
  */
 export const applyDecision = asyncHandler(async (req, res) => {
   const { exceptionId } = req.params;
   const validated = humanDecisionSchema.parse(req.body);
+  const actorId = req.user?.sub || req.user?.userId || "unknown-admin";
 
   const result = await humanReviewService.applyHumanDecision({
     exceptionId,
+    tenantId: resolveScope(req),
     decision: validated.decision,
     resolutionNotes: validated.resolutionNotes,
-    actorId: validated.actorId
+    actorId
   });
 
   res.status(200).json({
@@ -78,14 +87,26 @@ export const applyDecision = asyncHandler(async (req, res) => {
 /**
  * POST /api/exceptions/:exceptionId/investigate
  * Triggers AI (or deterministic fallback) investigation for an exception.
+ * ADMIN-only, guarded by persistent InvestigationCostGuard.
+ * Actor identity is ALWAYS derived from the verified token principal.
  */
 export const investigateException = asyncHandler(async (req, res) => {
   const { exceptionId } = req.params;
-  const validated = investigateRequestSchema.parse(req.body || {});
+  investigateRequestSchema.parse(req.body || {});
+  const actorId = req.user?.sub || req.user?.userId || "unknown-admin";
+  const scopedTenantId = resolveScope(req);
+
+  // Validate ownership before consuming cost-guard slot
+  const exc = await exceptionService.getExceptionById(exceptionId, scopedTenantId);
+
+  await reserveInvestigationCostSlot({
+    adminId: actorId,
+    tenantId: exc?.tenantId || scopedTenantId || "GLOBAL"
+  });
 
   const result = await exceptionInvestigator.investigateException({
     exceptionId,
-    actorId: validated.actorId
+    actorId
   });
 
   res.status(200).json({

@@ -18,7 +18,10 @@ import { Pagination } from "../components/common/Pagination";
 import { formatINRFromPaise, formatPercent } from "../utils/money";
 import { formatDate } from "../utils/date";
 
+import { useAuth } from "../context/AuthContext";
+
 export default function ExceptionsPage() {
+  const { isAuthenticated, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -27,7 +30,7 @@ export default function ExceptionsPage() {
 
   const [summary, setSummary] = useState(null);
   const [exceptions, setExceptions] = useState([]);
-  const [pagination, setPagination] = useState({ page: 1, limit: 10, totalRecords: 0, totalPages: 1 });
+  const [pagination, setPagination] = useState({ page: 1, limit: 10, total: 0, pages: 1 });
 
   // Filters from URL query params
   const statusFilter = searchParams.get("status") || "";
@@ -38,6 +41,7 @@ export default function ExceptionsPage() {
   const currentPage = parseInt(searchParams.get("page") || "1", 10);
 
   const fetchExceptionsData = useCallback(async () => {
+    if (authLoading || !isAuthenticated) return;
     setLoading(true);
     setError(null);
     try {
@@ -55,14 +59,14 @@ export default function ExceptionsPage() {
       ]);
 
       setSummary(sumData);
-      setExceptions(excData.exceptions || []);
-      setPagination(excData.pagination || { page: 1, limit: 10, totalRecords: 0, totalPages: 1 });
+      setExceptions(excData?.exceptions || []);
+      setPagination(excData?.pagination || { page: 1, limit: 10, total: 0, pages: 1 });
     } catch (err) {
       setError(err.message || "Failed to load exception records.");
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, typeFilter, severityFilter, merchantOrderIdFilter, runIdFilter, currentPage]);
+  }, [authLoading, isAuthenticated, statusFilter, typeFilter, severityFilter, merchantOrderIdFilter, runIdFilter, currentPage]);
 
   useEffect(() => {
     fetchExceptionsData();
@@ -100,22 +104,22 @@ export default function ExceptionsPage() {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <MetricCard
             title="Open Exceptions"
-            value={summary.byStatus?.OPEN || 0}
+            value={summary.totalOpen ?? summary.byStatus?.OPEN ?? 0}
             color="rose"
           />
           <MetricCard
             title="Under Review"
-            value={summary.byStatus?.UNDER_REVIEW || 0}
+            value={summary.underReview ?? summary.byStatus?.UNDER_REVIEW ?? 0}
             color="amber"
           />
           <MetricCard
             title="Resolved / Closed"
-            value={summary.byStatus?.RESOLVED || 0}
+            value={summary.resolved ?? summary.byStatus?.RESOLVED ?? 0}
             color="emerald"
           />
           <MetricCard
             title="Financial Exposure"
-            value={formatINRFromPaise(summary.totalFinancialImpactPaise)}
+            value={formatINRFromPaise(summary.openFinancialImpactPaise ?? summary.totalFinancialImpactPaise ?? 0)}
             color="indigo"
           />
         </div>
@@ -232,13 +236,13 @@ export default function ExceptionsPage() {
                         {exc.merchantOrderId}
                       </td>
                       <td className="px-4 py-3">
-                        <ClassificationBadge classification={exc.exceptionType} />
+                        <ClassificationBadge classification={exc.type || exc.exceptionType} />
                       </td>
                       <td className="px-4 py-3">
                         <SeverityBadge severity={exc.severity} />
                       </td>
                       <td className="px-4 py-3 text-center font-medium font-mono text-slate-700">
-                        {formatPercent(exc.evidenceConfidence)}
+                        {formatPercent(exc.confidence ?? exc.evidenceConfidence)}
                       </td>
                       <td className="px-4 py-3 text-right font-mono font-semibold text-slate-900">
                         {formatINRFromPaise(exc.financialImpactPaise)}

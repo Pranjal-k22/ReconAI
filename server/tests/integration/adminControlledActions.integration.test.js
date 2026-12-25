@@ -12,6 +12,7 @@ import { AiInvestigationRun } from "../../src/models/AiInvestigationRun.js";
 import { InvestigationRateLimit } from "../../src/models/InvestigationRateLimit.js";
 import { AuditLog } from "../../src/models/AuditLog.js";
 import { signUserToken, signServiceToken, ROLES } from "../../src/services/auth/tokenService.js";
+import { seedAndSignTestUser } from "../helpers/testAuthHelper.js";
 import { registerServicePrincipal } from "../../src/services/auth/serviceRegistry.js";
 import { validateTestDatabaseUri } from "../helpers/testDbGuard.js";
 import * as geminiService from "../../src/services/ai/geminiService.js";
@@ -83,25 +84,25 @@ describe("Admin-Only Controlled Actions Integration Tests (Real MongoDB)", { tim
     }
     await mongoose.connect(TEST_DB_URI, { serverSelectionTimeoutMS: 5000 });
 
-    adminToken = signUserToken({
+    adminToken = await seedAndSignTestUser({
       userId: "usr_admin_01",
       role: ROLES.ADMIN,
       tenantId: TENANT_A
     });
 
-    shopToken = signUserToken({
+    shopToken = await seedAndSignTestUser({
       userId: "usr_shop_01",
       role: ROLES.SHOP,
       tenantId: TENANT_A
     });
 
-    auditorToken = signUserToken({
+    auditorToken = await seedAndSignTestUser({
       userId: "usr_auditor_01",
       role: ROLES.AUDITOR,
       tenantId: TENANT_A
     });
 
-    customerToken = signUserToken({
+    customerToken = await seedAndSignTestUser({
       userId: "usr_cust_01",
       role: ROLES.CUSTOMER,
       tenantId: TENANT_A,
@@ -445,7 +446,7 @@ describe("Admin-Only Controlled Actions Integration Tests (Real MongoDB)", { tim
       tenantId: TENANT_QUARANTINE
     });
 
-    const globalAdminToken = signUserToken({
+    const globalAdminToken = await seedAndSignTestUser({
       userId: "usr_admin_global",
       role: ROLES.ADMIN,
       tenantId: null

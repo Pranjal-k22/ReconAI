@@ -28,8 +28,8 @@ export const startServer = async ({ customFetch = null } = {}) => {
       }
       await connectDatabase(env.MONGODB_URI);
 
-      // Provision default demo accounts in development or demo mode
-      if (env.NODE_ENV !== "production" || env.DEMO_MODE) {
+      // Provision default demo accounts strictly outside production
+      if (env.NODE_ENV !== "production") {
         await initDefaultAccounts();
       }
     }

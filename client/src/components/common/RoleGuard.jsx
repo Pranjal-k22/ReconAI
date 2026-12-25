@@ -42,7 +42,7 @@ export function RoleGuard({ children, allowedRoles = WORKSPACE_ALLOWED_ROLES }) 
           not available for your role
         </p>
         <p className="text-xs text-slate-400 mt-2">
-          Current role: <span className="font-mono font-semibold">{user.role || "UNKNOWN"}</span>. Workspace access is limited to ADMIN, SHOP, and AUDITOR.
+          Current role: <span className="font-mono font-semibold">{user.role || "UNKNOWN"}</span>. Access to this page is limited to {allowedRoles.join(", ")}.
         </p>
       </div>
     );

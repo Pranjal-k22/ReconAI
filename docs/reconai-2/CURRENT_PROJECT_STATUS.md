@@ -71,9 +71,9 @@ In accordance with Section 3 of the Master Audit specification, all capabilities
 | **Provider Sandbox Adapter** | `server/src/services/razorpay/razorpaySandboxAdapter.js` | `VERIFIED` | 30 tests in `razorpaySandboxAdapter.test.js` | Gated by `RAZORPAY_SANDBOX_WRITES_ENABLED=false` (default off); test keys only |
 | **Authoritative Outcome Verification** | `server/src/services/razorpay/razorpaySandboxAdapter.js` | `VERIFIED` | 9 tests in `server/tests/provider/providerOutcomeVerification.test.js` | GET read required before state update; timeout is not failure |
 | **Idempotency Key Generation** | `providerDispatchService.js:291` | `VERIFIED` | `providerSandboxDispatchPersistence.integration.test.js` | Canonical key: `${policyDecisionId}_${effectiveActionType}_${gatewayPaymentId}` |
-| **Customer Claim Intake Routes** | Customer claim intake route (`/api/claims` - planned Stage 7B) | `UNIMPLEMENTED` | Route catalog inspection | Required for Cases 2, 3, 29; out of scope for current stage |
+| **Customer Claim Intake Routes** | `server/src/routes/claimRoutes.js` (`/api/claims`) | `VERIFIED` | `customerClaimIntake.integration.test.js` (15 tests), `customerClaimPolicyClosed.integration.test.js` (5 tests) | Idempotency-first, atomic Mongo rate limits (5/hr, 20/day); production `customerId` linking remains `OWNER DECISION REQUIRED` |
 | **Dispute Webhook Pipeline** | `webhookService.js` | `UNIMPLEMENTED` | Webhook route inspection | Required for Case 30 (`dispute.created`, `dispute.won`, `dispute.lost`) |
-| **Read-Only Operator Workspace** | `client/src/pages/CasesListPage.jsx`, `CaseDetailPage.jsx` | `VERIFIED` | 26 tests in `client/src/tests/`, 7 in `workspaceApiContract.test.js`, 9 CDP screenshots | Strictly GET; token-derived tenant scope; zero mutation routes |
+| **Operator Workspace** | `client/src/pages/CasesListPage.jsx`, `CaseDetailPage.jsx` | `VERIFIED` | 49 tests in `client/src/tests/` (7 files), `workspaceApiContract.integration.test.js` (9 tests), headless Chrome CDP checks | Strictly authenticated (no auto-login or hardcoded credentials); token-derived tenant scope; admin-only classify/investigate POSTs |
 | **XSS-Safe Text Rendering** | `client/src/components/common/ExpandableText.jsx` | `VERIFIED` | `CaseDetailPage.test.jsx`, screenshot `screenshot-08` | Zero `dangerouslySetInnerHTML`; hostile scripts render as inert strings |
 
 ---
@@ -88,12 +88,12 @@ RECONAI 2.0 — AUTHORITATIVE AUTOMATED TEST VERIFICATION BASELINE
 ==========================================================================================
 Harness                    Command                              Files  Tests  Passed  Failed
 ------------------------------------------------------------------------------------------
-Server Unit Tests          npm test --prefix server                79    789     789       0
-Server Integration Tests   npm run test:integration --prefix server15    164     164       0
-Reconciliation Benchmark   npx vitest run benchmarkCompatibility    1    120     120       0
-Client Unit / View Tests   npm test --prefix client                 5     26      26       0
+Server Unit Tests          npm test --prefix server                81    806     806       0
+Server Integration Tests   npm run test:integration --prefix server19    203     203       0
+Reconciliation Benchmark   (included in server unit suite above)    -    (120 scenarios: 120/120)
+Client Unit / View Tests   npm test --prefix client                 7     49      49       0
 ------------------------------------------------------------------------------------------
-TOTAL AUTOMATED TESTS                                             100    979     979       0
+TOTAL AUTOMATED TESTS                                             107   1058    1058       0
 ==========================================================================================
 Production Smoke Gates     node server/scripts/monitoringSmokeTest   1      7       7       0
 Client Production Bundle   npm run build --prefix client            -      -    PASS (0 err)
@@ -102,7 +102,7 @@ Client Production Bundle   npm run build --prefix client            -      -    
 
 ### Clarification on Historical Milestones:
 - Historical milestones: Stage 3, Stage 5a, Stage 5b, and Stage 5.6 baselines preceded Stage 6b.
-- **Stage 6b Current Authoritative Baseline**: **79 unit test files (789 tests) + 15 integration test files (164 tests) + 1 benchmark file (120 scenarios) + 5 client test files (26 tests) = 979 passing automated tests**.
+- **Post-Remediation Verified Baseline**: **81 server unit files (806 tests, including 120/120 benchmark scenarios) + 19 server integration files (203 tests) + 7 client test files (49 tests) = 1,058 passing automated tests** (plus 7/7 monitoring smoke test gates). Live Gemini API execution and live Razorpay calls remain **UNVERIFIED** (mocked/disabled only).
 
 ---
 

@@ -13,6 +13,7 @@ const ALLOWED_DECISIONS = new Set(["APPROVE_MATCH", "KEEP_EXCEPTION", "MARK_RESO
  */
 export async function applyHumanDecision({
   exceptionId,
+  tenantId = null,
   decision,
   resolutionNotes,
   actorId = "demo-finance-reviewer"
@@ -30,7 +31,9 @@ export async function applyHumanDecision({
     throw AppError.badRequest("resolutionNotes is required and must be at least 5 characters long.");
   }
 
-  const exc = await ExceptionCase.findOne({ exceptionId });
+  const excQuery = { exceptionId };
+  if (tenantId) excQuery.tenantId = String(tenantId).trim();
+  const exc = await ExceptionCase.findOne(excQuery);
   if (!exc) {
     throw AppError.notFound(`ExceptionCase not found for exceptionId '${exceptionId}'`);
   }
@@ -96,6 +99,7 @@ export async function applyHumanDecision({
   await createAuditEvent({
     actorType: "HUMAN",
     actorId: actorId || "demo-finance-reviewer",
+    tenantId: exc.tenantId || tenantId || null,
     action: "HUMAN_DECISION",
     entityType: "ExceptionCase",
     entityId: exc.exceptionId,

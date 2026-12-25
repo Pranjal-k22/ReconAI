@@ -2,7 +2,8 @@ import React, { useState, useEffect, useCallback } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { fetchPaymentCases } from "../api/casesApi";
 import { formatPaiseToInr } from "../utils/formatMoney";
-import { RoleGuard } from "../components/common/RoleGuard";
+import { RoleGuard, WORKSPACE_ALLOWED_ROLES } from "../components/common/RoleGuard";
+import { useAuth } from "../context/AuthContext";
 import { ExpandableText } from "../components/common/ExpandableText";
 import {
   ShieldAlert,
@@ -17,6 +18,7 @@ import {
 } from "lucide-react";
 
 export function CasesListPage() {
+  const { user, isAuthenticated, loading: authLoading } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const safeHoldParam = searchParams.get("safeHold") === "true";
   const statusParam = searchParams.get("status") || "";
@@ -36,6 +38,10 @@ export function CasesListPage() {
 
   const loadCases = useCallback(
     async (pageToLoad = 1) => {
+      if (authLoading || !isAuthenticated || !WORKSPACE_ALLOWED_ROLES.includes(user?.role?.toUpperCase())) {
+        setLoading(false);
+        return;
+      }
       setLoading(true);
       setError(null);
       try {
@@ -62,7 +68,7 @@ export function CasesListPage() {
         setLoading(false);
       }
     },
-    [statusFilter, safeHoldOnly]
+    [authLoading, isAuthenticated, user?.role, statusFilter, safeHoldOnly]
   );
 
   useEffect(() => {
@@ -248,7 +254,10 @@ export function CasesListPage() {
                         <div className="text-slate-400">Pay: {item.gatewayPaymentId || "N/A"}</div>
                       </td>
                       <td className="py-3 px-4 font-semibold text-slate-900">
-                        {formatPaiseToInr(item.amountPaise || item.orderAmountPaise || item.paymentAmountPaise || 0)}
+                        {(() => {
+                          const amt = item.actualAmountPaise ?? item.expectedAmountPaise ?? item.amountPaise;
+                          return amt !== null && amt !== undefined ? formatPaiseToInr(amt) : "N/A";
+                        })()}
                       </td>
                       <td className="py-3 px-4">
                         <span

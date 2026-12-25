@@ -284,11 +284,12 @@ export async function appendLifecycleEvent({
     await createAuditEvent({
       actorType: "SYSTEM",
       actorId,
+      tenantId: tenantId.trim(),
       action: "DATA_IMPORTED",
       entityType: "PaymentLifecycleEvent",
       entityId: eventId,
       metadata: {
-        tenantId,
+        tenantId: tenantId.trim(),
         eventId,
         sourceSystem,
         normalizedEventType,

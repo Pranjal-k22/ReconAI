@@ -12,14 +12,17 @@ import { createAuditEvent } from "../services/audit/auditService.js";
  * and fixed, immutable server-side identity bindings for machine services.
  */
 
+const ALLOWED_SERVICE_TOKEN_EXPIRIES = new Set(["5m", "15m", "30m", "1h"]);
+
 export async function login(req, res, next) {
   try {
-    const { identifier, userId, email, password } = req.body;
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const { identifier, userId, email, password } = body;
     const userIdentifier = identifier || userId || email;
 
     // Role cannot be a machine service role via user login
-    if (req.body.role && [ROLES.CUSTOMER_AI, ROLES.SHOP_AI, ROLES.PAYMENT_CONTROLLER].includes(req.body.role)) {
-      throw AppError.badRequest(`Service role '${req.body.role}' cannot authenticate via user login endpoint`);
+    if (body.role && [ROLES.CUSTOMER_AI, ROLES.SHOP_AI, ROLES.PAYMENT_CONTROLLER].includes(body.role)) {
+      throw AppError.badRequest(`Service role '${body.role}' cannot authenticate via user login endpoint`);
     }
 
     if (!userIdentifier || !password) {
@@ -59,6 +62,7 @@ export async function login(req, res, next) {
     createAuditEvent({
       actorType: "HUMAN",
       actorId: verifiedAccount.userId,
+      tenantId: verifiedAccount.tenantId || null,
       action: "AUTH_LOGIN_SUCCESS",
       entityType: "UserSession",
       entityId: verifiedAccount.userId,
@@ -90,11 +94,20 @@ export async function login(req, res, next) {
 
 export async function issueServiceToken(req, res, next) {
   try {
-    const serviceId = req.headers["x-service-id"] || req.body.serviceId;
-    const clientSecret = req.headers["x-service-secret"] || req.body.clientSecret || req.body.serviceSecret;
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const serviceId = req.headers["x-service-id"] || body.serviceId;
+    const clientSecret = req.headers["x-service-secret"] || body.clientSecret || body.serviceSecret;
 
     if (!serviceId || !clientSecret) {
       throw AppError.unauthorized("serviceId and service secret are required");
+    }
+
+    // Strict allowlist for service token lifetime (never accept arbitrary caller expiry)
+    const requestedExpiry = body.expiresIn !== undefined ? String(body.expiresIn).trim() : "15m";
+    if (!ALLOWED_SERVICE_TOKEN_EXPIRIES.has(requestedExpiry)) {
+      throw AppError.badRequest(
+        `Invalid expiresIn '${requestedExpiry}'. Allowed service token lifetimes: ${[...ALLOWED_SERVICE_TOKEN_EXPIRIES].join(", ")}`
+      );
     }
 
     // Verify machine credential against server-side service identity registry (timingSafeEqual)
@@ -117,10 +130,10 @@ export async function issueServiceToken(req, res, next) {
     }
 
     // Reject callers attempting to request arbitrary roles or cross-tenant scopes
-    if (req.body.role && req.body.role !== serviceProfile.role) {
+    if (body.role && body.role !== serviceProfile.role) {
       throw AppError.forbidden("Cross-service role elevation prohibited");
     }
-    if (req.body.tenantId && req.body.tenantId !== serviceProfile.tenantId) {
+    if (body.tenantId && body.tenantId !== serviceProfile.tenantId) {
       throw AppError.forbidden("Cross-tenant service scope injection prohibited");
     }
 
@@ -132,19 +145,21 @@ export async function issueServiceToken(req, res, next) {
       customerId: serviceProfile.customerId,
       scopes: serviceProfile.scopes,
       credentialVersion: serviceProfile.credentialVersion || 1,
-      expiresIn: req.body.expiresIn || "15m"
+      expiresIn: requestedExpiry
     });
 
     createAuditEvent({
       actorType: "SERVICE",
       actorId: serviceProfile.serviceId,
+      tenantId: serviceProfile.tenantId || null,
       action: "AUTH_LOGIN_SUCCESS",
       entityType: "ServicePrincipalSession",
       entityId: serviceProfile.serviceId,
       metadata: {
         role: serviceProfile.role,
         tenantId: serviceProfile.tenantId,
-        customerId: serviceProfile.customerId
+        customerId: serviceProfile.customerId,
+        expiresIn: requestedExpiry
       }
     }).catch(() => {});
 
@@ -183,6 +198,7 @@ export function logout(req, res) {
     createAuditEvent({
       actorType: req.user.identityType || "HUMAN",
       actorId: req.user.sub,
+      tenantId: req.user.tenantId || null,
       action: "TOKEN_REVOKED",
       entityType: "UserSession",
       entityId: req.user.jti,

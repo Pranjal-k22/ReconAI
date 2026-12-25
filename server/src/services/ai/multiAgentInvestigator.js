@@ -20,8 +20,61 @@ import {
   CustomerAiOutputSchema,
   ShopAiOutputSchema,
   InvestigatorAiOutputSchema,
-  ResolutionPlannerAiOutputSchema
+  ResolutionPlannerAiOutputSchema,
+  ALLOWED_ADVISORY_STEPS
 } from "./agentContracts.js";
+
+const ROLE_RESPONSE_SCHEMAS = {
+  CUSTOMER_AI: {
+    type: "OBJECT",
+    properties: {
+      perspective: { type: "STRING" },
+      disputedAmountPaise: { type: "INTEGER", nullable: true },
+      citedEvidenceIds: { type: "ARRAY", items: { type: "STRING" } },
+      unverifiedClaims: { type: "ARRAY", items: { type: "STRING" } },
+      status: { type: "STRING", enum: ["COMPLETED", "INSUFFICIENT_EVIDENCE", "FALLBACK"] }
+    },
+    required: ["perspective", "status"]
+  },
+  SHOP_AI: {
+    type: "OBJECT",
+    properties: {
+      perspective: { type: "STRING" },
+      orderStatusObserved: { type: "STRING" },
+      citedEvidenceIds: { type: "ARRAY", items: { type: "STRING" } },
+      unverifiedClaims: { type: "ARRAY", items: { type: "STRING" } },
+      status: { type: "STRING", enum: ["COMPLETED", "INSUFFICIENT_EVIDENCE", "FALLBACK"] }
+    },
+    required: ["perspective", "orderStatusObserved", "status"]
+  },
+  INVESTIGATOR_AI: {
+    type: "OBJECT",
+    properties: {
+      reasoningSummary: { type: "STRING" },
+      deterministicScenarioRef: { type: "STRING" },
+      safeHoldRecommended: { type: "BOOLEAN" },
+      safeHoldCode: { type: "STRING" },
+      conflictsAndContradictions: { type: "ARRAY", items: { type: "STRING" } },
+      missingEvidence: { type: "ARRAY", items: { type: "STRING" } },
+      investigativeNextSteps: { type: "ARRAY", items: { type: "STRING" } },
+      citedEvidenceIds: { type: "ARRAY", items: { type: "STRING" } },
+      status: { type: "STRING", enum: ["COMPLETED", "INSUFFICIENT_EVIDENCE", "CONTRADICTION_UNRESOLVED", "FALLBACK"] }
+    },
+    required: ["reasoningSummary", "status"]
+  },
+  RESOLUTION_PLANNER_AI: {
+    type: "OBJECT",
+    properties: {
+      suggestedNextStep: { type: "STRING", enum: ALLOWED_ADVISORY_STEPS },
+      proposalSummary: { type: "STRING" },
+      proposalReasoning: { type: "STRING" },
+      citedEvidenceIds: { type: "ARRAY", items: { type: "STRING" } },
+      requiresHumanReview: { type: "BOOLEAN" },
+      status: { type: "STRING", enum: ["PROPOSAL_GENERATED", "INSUFFICIENT_EVIDENCE", "SAFE_HOLD_REQUIRED", "FALLBACK"] }
+    },
+    required: ["suggestedNextStep", "proposalSummary", "proposalReasoning", "status"]
+  }
+};
 import {
   generateCustomerAiFallback,
   generateShopAiFallback,
@@ -77,23 +130,30 @@ async function executeAgentStep({
       const response = await executeGeminiInvestigation({
         systemInstruction,
         promptText,
+        responseSchema: ROLE_RESPONSE_SCHEMAS[role] || null,
         _aiClient
       });
 
-      if (response && response.analysis) {
+      const payload = response?.analysis ?? response?.rawOutput ?? null;
+      if (payload && typeof payload === "object") {
         // Validate with role schema
         const validated = schema.parse({
           role,
           caseId,
           tenantId,
-          ...response.analysis
+          ...payload
         });
 
         // Citation check: strip unauthorized citations
         const citationCheck = validateCitedEvidence(validated.citedEvidenceIds, cards);
         validated.citedEvidenceIds = citationCheck.validIds;
 
-        return { output: validated, source: "GEMINI", modelUsed: response.modelUsed || "gemini-1.5-flash" };
+        return {
+          output: validated,
+          source: "GEMINI",
+          modelUsed: response.modelUsed || response.model || "gemini-1.5-flash",
+          durationMs: response.durationMs || 0
+        };
       }
     } catch (err) {
       logger.warn({ role, err: err.message }, "Agent step execution failed with Gemini, using deterministic fallback");
@@ -116,6 +176,7 @@ export async function runMultiAgentInvestigation({
   caseId,
   tenantId,
   customerId = null,
+  actorId = null,
   actorRole = ROLES.ADMIN,
   idempotencyKey = null,
   _aiClient = null
@@ -150,11 +211,18 @@ export async function runMultiAgentInvestigation({
   }
 
   // 3. Fetch related records within tenant boundary
-  const [gatewayPayment, merchantOrder, evidenceRecord, lifecycleEvents] = await Promise.all([
+  const eventQuery = {
+    tenantId,
+    $or: [
+      { caseId },
+      ...(caseDoc.gatewayPaymentId ? [{ gatewayPaymentId: caseDoc.gatewayPaymentId }] : [])
+    ]
+  };
+  let [gatewayPayment, merchantOrder, evidenceRecord, lifecycleEvents] = await Promise.all([
     caseDoc.gatewayPaymentId ? GatewayPayment.findOne({ gatewayPaymentId: caseDoc.gatewayPaymentId, tenantId }).lean() : null,
     caseDoc.merchantOrderId ? MerchantOrder.findOne({ merchantOrderId: caseDoc.merchantOrderId, tenantId }).lean() : null,
     EvidenceRecord.findOne({ tenantId, caseId }).sort({ evaluatedAt: -1 }).lean(),
-    caseDoc.gatewayPaymentId ? PaymentLifecycleEvent.find({ tenantId, gatewayPaymentId: caseDoc.gatewayPaymentId }).lean() : []
+    PaymentLifecycleEvent.find(eventQuery).lean()
   ]);
 
   // Extract customer claims recorded in CustomerClaim or caseDoc
@@ -198,11 +266,18 @@ export async function runMultiAgentInvestigation({
       const classRes = await classifyCase({
         tenantId: tenantId.trim(),
         caseId: caseId.trim(),
-        actor: { id: actorId, role: actorRole }
+        actor: {
+          sub: actorId || null,
+          id: actorId || actorRole || "SYSTEM",
+          role: actorRole
+        }
       });
       evidenceRecord = classRes.evidenceRecord;
     } catch (err) {
-      // Classification could not run or failed closed
+      if (err instanceof ReferenceError || err instanceof TypeError || err instanceof SyntaxError) {
+        throw err;
+      }
+      logger.warn({ err: err.message, caseId, tenantId }, "Classification refresh failed during investigation; falling back to INSUFFICIENT_EVIDENCE");
     }
   }
 
@@ -356,8 +431,9 @@ export async function runMultiAgentInvestigation({
   // 10. Audit log entry (fail closed: failure rolls back investigation run and throws 503)
   try {
     await createAuditEvent({
-      actorType: "SYSTEM",
-      actorId: actorRole,
+      actorType: actorRole === ROLES.ADMIN ? "HUMAN" : "SYSTEM",
+      actorId: actorId || actorRole,
+      tenantId,
       action: "AI_INVESTIGATION_COMPLETED",
       entityType: "AiInvestigationRun",
       entityId: investigationId,
@@ -365,6 +441,7 @@ export async function runMultiAgentInvestigation({
         tenantId,
         caseId,
         status: overallStatus,
+        modelUsed: step1.modelUsed || "FALLBACK_DETERMINISTIC",
         durationMs,
         suggestedNextStep: step4.output.suggestedNextStep,
         isExecutable: false

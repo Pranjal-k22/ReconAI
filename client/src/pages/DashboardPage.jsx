@@ -36,7 +36,10 @@ import { formatDate, formatDuration } from "../utils/date";
 import { formatEnumLabel } from "../utils/enum";
 import { useToast } from "../components/common/ToastContext";
 
+import { useAuth } from "../context/AuthContext";
+
 export default function DashboardPage() {
+  const { isAuthenticated, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const { addToast } = useToast();
 
@@ -50,6 +53,10 @@ export default function DashboardPage() {
   const [exceptionSummary, setExceptionSummary] = useState(null);
 
   const loadDashboardData = useCallback(async () => {
+    if (authLoading || !isAuthenticated) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -77,7 +84,7 @@ export default function DashboardPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [authLoading, isAuthenticated]);
 
   useEffect(() => {
     loadDashboardData();

@@ -127,11 +127,12 @@ export async function createPaymentCase({
     await createAuditEvent({
       actorType: "SYSTEM",
       actorId,
+      tenantId: tenantId.trim(),
       action: "CONTROLLER_RUN_STARTED",
       entityType: "PaymentCase",
       entityId: caseId,
       metadata: {
-        tenantId,
+        tenantId: tenantId.trim(),
         caseId,
         discrepancyCategory,
         resolutionCaseStatus: resolvedResolutionCaseStatus,
@@ -184,6 +185,8 @@ export async function getPaymentCaseById(caseId, tenantId = null) {
 
 /**
  * Updates a PaymentCase safe-hold status and reason.
+ * Enforces the non-negotiable Case 22 invariant: a late capture on a cancelled order
+ * can never be released from Safe Hold, have its hold code overwritten, or have its reason erased.
  */
 export async function updatePaymentCaseSafeHold({
   caseId,
@@ -191,13 +194,54 @@ export async function updatePaymentCaseSafeHold({
   isSafeHold,
   safeHoldCode = "GENERAL_SAFE_HOLD",
   safeHoldReason,
-  actorId = "system-safe-hold-service"
+  actorId = "system-safe-hold-service",
+  actorType = "SYSTEM"
 }) {
   const paymentCase = await getPaymentCaseById(caseId, tenantId);
 
+  const isCase22 =
+    paymentCase.discrepancyCategory === "CANCELLED_ORDER_CAPTURED" ||
+    paymentCase.safeHoldCode === "LATE_CAPTURE_CANCELLED_ORDER" ||
+    (paymentCase.orderStatus === "ORDER_CANCELLED" && paymentCase.captureStatus === "CAPTURE_CAPTURED");
+
+  if (isCase22) {
+    if (!Boolean(isSafeHold)) {
+      throw new AppError(
+        "Case 22 invariant violation: late capture on a cancelled order must remain in unconditional SAFE_HOLD and cannot be released via this endpoint.",
+        409,
+        "CASE_22_SAFE_HOLD_IMMUTABLE"
+      );
+    }
+    if (safeHoldCode && safeHoldCode !== "LATE_CAPTURE_CANCELLED_ORDER") {
+      throw new AppError(
+        "Case 22 invariant violation: safeHoldCode for late capture on a cancelled order cannot be changed from LATE_CAPTURE_CANCELLED_ORDER.",
+        409,
+        "CASE_22_SAFE_HOLD_IMMUTABLE"
+      );
+    }
+    if (safeHoldReason !== undefined && (!safeHoldReason || String(safeHoldReason).trim().length === 0)) {
+      throw new AppError(
+        "Case 22 invariant violation: safeHoldReason cannot be cleared for Case 22.",
+        409,
+        "CASE_22_SAFE_HOLD_IMMUTABLE"
+      );
+    }
+  }
+
+  const beforeState = {
+    isSafeHold: paymentCase.isSafeHold,
+    safeHoldCode: paymentCase.safeHoldCode,
+    safeHoldReason: paymentCase.safeHoldReason,
+    resolutionCaseStatus: paymentCase.resolutionCaseStatus
+  };
+
   paymentCase.isSafeHold = Boolean(isSafeHold);
-  paymentCase.safeHoldCode = isSafeHold ? safeHoldCode : "NONE";
-  paymentCase.safeHoldReason = isSafeHold && safeHoldReason ? safeHoldReason.slice(0, 256) : null;
+  paymentCase.safeHoldCode = isSafeHold
+    ? (isCase22 ? "LATE_CAPTURE_CANCELLED_ORDER" : safeHoldCode)
+    : "NONE";
+  paymentCase.safeHoldReason = isSafeHold
+    ? (safeHoldReason ? String(safeHoldReason).trim().slice(0, 256) : paymentCase.safeHoldReason)
+    : null;
 
   if (isSafeHold) {
     paymentCase.resolutionCaseStatus = "CASE_SAFE_HOLD";
@@ -206,13 +250,21 @@ export async function updatePaymentCaseSafeHold({
   await paymentCase.save();
 
   await createAuditEvent({
-    actorType: "SYSTEM",
+    actorType,
     actorId,
-    action: "CONTROLLER_SAFETY_GATE_EVALUATED",
+    tenantId: paymentCase.tenantId,
+    action: isSafeHold ? "SAFE_HOLD_APPLIED" : "CONTROLLER_SAFETY_GATE_EVALUATED",
     entityType: "PaymentCase",
-    entityId: caseId,
+    entityId: paymentCase.caseId,
+    before: beforeState,
+    after: {
+      isSafeHold: paymentCase.isSafeHold,
+      safeHoldCode: paymentCase.safeHoldCode,
+      safeHoldReason: paymentCase.safeHoldReason,
+      resolutionCaseStatus: paymentCase.resolutionCaseStatus
+    },
     metadata: {
-      tenantId,
+      tenantId: paymentCase.tenantId,
       isSafeHold: paymentCase.isSafeHold,
       safeHoldCode: paymentCase.safeHoldCode,
       safeHoldReason: paymentCase.safeHoldReason
@@ -223,7 +275,7 @@ export async function updatePaymentCaseSafeHold({
 }
 
 /**
- * Lists PaymentCases with filtering and pagination.
+ * Lists PaymentCases with filtering and strict pagination validation.
  */
 export async function listPaymentCases({
   tenantId,
@@ -233,6 +285,11 @@ export async function listPaymentCases({
   page = 1,
   limit = 50
 } = {}) {
+  const safePageNum = Number(page);
+  const safeLimitNum = Number(limit);
+  const p = Number.isInteger(safePageNum) && safePageNum >= 1 ? safePageNum : 1;
+  const l = Number.isInteger(safeLimitNum) && safeLimitNum >= 1 ? Math.min(100, safeLimitNum) : 50;
+
   const filter = {};
   const cleanTenant = tenantId ? String(tenantId).trim() : null;
 
@@ -241,8 +298,8 @@ export async function listPaymentCases({
       return {
         cases: [],
         pagination: {
-          page,
-          limit,
+          page: p,
+          limit: l,
           total: 0,
           pages: 0
         }
@@ -257,19 +314,19 @@ export async function listPaymentCases({
   if (statusFilter) filter.resolutionCaseStatus = statusFilter;
   if (typeof isSafeHold === "boolean") filter.isSafeHold = isSafeHold;
 
-  const skip = (Math.max(1, page) - 1) * Math.max(1, limit);
+  const skip = (p - 1) * l;
   const [cases, total] = await Promise.all([
-    PaymentCase.find(filter).sort({ detectedAt: -1 }).skip(skip).limit(limit).lean(),
+    PaymentCase.find(filter).sort({ detectedAt: -1 }).skip(skip).limit(l).lean(),
     PaymentCase.countDocuments(filter)
   ]);
 
   return {
     cases,
     pagination: {
-      page,
-      limit,
+      page: p,
+      limit: l,
       total,
-      pages: Math.ceil(total / limit)
+      pages: Math.ceil(total / l)
     }
   };
 }

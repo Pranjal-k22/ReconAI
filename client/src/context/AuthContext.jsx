@@ -3,44 +3,29 @@ import api from "../api/axios";
 
 const AuthContext = createContext(null);
 
-export const DEMO_CREDENTIALS = [
-  {
-    role: "ADMIN",
-    label: "Admin (Full Operations)",
-    email: "admin@reconai.com",
-    password: "AdminPassword123!",
-    badgeColor: "emerald"
-  },
-  {
-    role: "SHOP",
-    label: "Merchant (Store Operator)",
-    email: "shop@reconai.com",
-    password: "ShopPassword123!",
-    badgeColor: "indigo"
-  },
-  {
-    role: "AUDITOR",
-    label: "Auditor (Read-Only Compliance)",
-    email: "auditor@reconai.com",
-    password: "AuditorPassword123!",
-    badgeColor: "amber"
-  }
-];
-
 export function AuthProvider({ children }) {
-  const [token, setToken] = useState(() => localStorage.getItem("reconai_token"));
+  const [token, setToken] = useState(() => {
+    try {
+      return localStorage.getItem("reconai_token");
+    } catch {
+      return null;
+    }
+  });
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
 
-  // Authenticate with specific credentials
   const login = useCallback(async (identifier, password) => {
     try {
       const res = await api.post("/auth/login", { identifier, password });
       const newToken = res.data?.data?.token;
       const userData = res.data?.data?.user;
       if (newToken) {
-        localStorage.setItem("reconai_token", newToken);
+        try {
+          localStorage.setItem("reconai_token", newToken);
+        } catch {
+          // Ignore storage errors in restricted contexts
+        }
         setToken(newToken);
         setUser(userData);
         setIsLoginModalOpen(false);
@@ -52,47 +37,70 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
-  const logout = useCallback(() => {
-    localStorage.removeItem("reconai_token");
+  const logout = useCallback(async () => {
+    const currentToken = (() => {
+      try {
+        return localStorage.getItem("reconai_token");
+      } catch {
+        return null;
+      }
+    })();
+
+    if (currentToken) {
+      try {
+        await api.post("/auth/logout");
+      } catch {
+        // Proceed with local session cleanup even if token was already expired/revoked
+      }
+    }
+
+    try {
+      localStorage.removeItem("reconai_token");
+    } catch {
+      // Ignore storage errors
+    }
     setToken(null);
     setUser(null);
   }, []);
 
-  // Check existing token or auto-login with default admin demo account on first load
+  // Restore existing session strictly via /auth/me — NEVER auto-login with hardcoded credentials
   useEffect(() => {
     let isMounted = true;
 
     async function initAuth() {
-      const existingToken = localStorage.getItem("reconai_token");
-      if (existingToken) {
-        try {
-          const res = await api.get("/auth/me");
-          if (isMounted) {
-            setUser(res.data?.data?.user);
-            setLoading(false);
-            return;
-          }
-        } catch {
-          // Token invalid or expired, clear and attempt demo login
-          localStorage.removeItem("reconai_token");
-        }
+      let existingToken = null;
+      try {
+        existingToken = localStorage.getItem("reconai_token");
+      } catch {
+        existingToken = null;
       }
 
-      // If no token in local dev environment, automatically sign in with default Admin demo account
+      if (!existingToken) {
+        if (isMounted) {
+          setToken(null);
+          setUser(null);
+          setLoading(false);
+        }
+        return;
+      }
+
       try {
-        const res = await api.post("/auth/login", {
-          identifier: "admin@reconai.com",
-          password: "AdminPassword123!"
-        });
-        const autoToken = res.data?.data?.token;
-        const userData = res.data?.data?.user;
-        if (isMounted && autoToken) {
-          localStorage.setItem("reconai_token", autoToken);
-          setToken(autoToken);
-          setUser(userData);
+        const res = await api.get("/auth/me");
+        if (isMounted) {
+          setToken(existingToken);
+          setUser(res.data?.data?.user || null);
         }
       } catch {
-        // Safe fallback - user can manually sign in
+        // Token invalid, revoked, or expired: clear local session and remain unauthenticated
+        try {
+          localStorage.removeItem("reconai_token");
+        } catch {
+          // Ignore
+        }
+        if (isMounted) {
+          setToken(null);
+          setUser(null);
+        }
       } finally {
         if (isMounted) setLoading(false);
       }
@@ -110,7 +118,7 @@ export function AuthProvider({ children }) {
         token,
         user,
         loading,
-        isAuthenticated: !!token,
+        isAuthenticated: Boolean(token && user),
         login,
         logout,
         isLoginModalOpen,

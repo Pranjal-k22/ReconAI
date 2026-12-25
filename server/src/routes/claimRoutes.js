@@ -15,6 +15,11 @@ import { PaymentLifecycleEvent } from "../models/PaymentLifecycleEvent.js";
 import { createAuditEvent } from "../services/audit/auditService.js";
 import { ROLES } from "../services/auth/tokenService.js";
 import { AppError } from "../utils/AppError.js";
+import {
+  parseLimitEnv,
+  tryAtomicIncrementBucket
+} from "../services/ai/investigationCostGuard.js";
+import { InvestigationRateLimit } from "../models/InvestigationRateLimit.js";
 
 const router = express.Router();
 
@@ -52,9 +57,72 @@ export const TEMPLATED_CLAIM_MESSAGES = Object.freeze({
   RECEIVED: "Your claim has been received and is being processed by our reconciliation engine. Our team is cross-referencing banking and provider records."
 });
 
-// Guardrail rate limits (configurable via env with conservative defaults)
-const getHourlyRateLimit = () => parseInt(process.env.CLAIM_RATE_LIMIT_HOURLY, 10) || 5;
-const getDailyRateLimit = () => parseInt(process.env.CLAIM_RATE_LIMIT_DAILY, 10) || 20;
+// Guardrail rate limits (configurable via env with conservative defaults; 0 disables claims)
+const getHourlyRateLimit = () => parseLimitEnv("CLAIM_RATE_LIMIT_HOURLY", 5);
+const getDailyRateLimit = () => parseLimitEnv("CLAIM_RATE_LIMIT_DAILY", 20);
+
+async function reserveClaimRateLimitSlot({ tenantId, customerId, nowMs = Date.now() }) {
+  const hourlyLimit = getHourlyRateLimit();
+  const dailyLimit = getDailyRateLimit();
+
+  const hourBucket = Math.floor(nowMs / 3600000);
+  const dayBucket = Math.floor(nowMs / 86400000);
+  const hourExpiresAt = new Date((hourBucket + 2) * 3600000);
+  const dayExpiresAt = new Date((dayBucket + 2) * 86400000);
+
+  const hourKey = `claim_hourly:${tenantId}:${customerId}:${hourBucket}`;
+  const dayKey = `claim_daily:${tenantId}:${customerId}:${dayBucket}`;
+
+  if (hourlyLimit <= 0) {
+    return {
+      allowed: false,
+      message: `Too many claims submitted in the last hour. Limit: ${hourlyLimit} per hour.`
+    };
+  }
+  if (dailyLimit <= 0) {
+    return {
+      allowed: false,
+      message: `Daily claim submission limit reached. Limit: ${dailyLimit} per day.`
+    };
+  }
+
+  const hourOk = await tryAtomicIncrementBucket({
+    key: hourKey,
+    scope: "CLAIM_HOURLY",
+    adminId: customerId,
+    tenantId,
+    limit: hourlyLimit,
+    expiresAt: hourExpiresAt
+  });
+  if (!hourOk) {
+    return {
+      allowed: false,
+      message: `Too many claims submitted in the last hour. Limit: ${hourlyLimit} per hour.`
+    };
+  }
+
+  const dayOk = await tryAtomicIncrementBucket({
+    key: dayKey,
+    scope: "CLAIM_DAILY",
+    adminId: customerId,
+    tenantId,
+    limit: dailyLimit,
+    expiresAt: dayExpiresAt
+  });
+  if (!dayOk) {
+    // Roll back hourly slot so rejected daily attempt doesn't burn hourly quota
+    await InvestigationRateLimit.updateOne(
+      { key: hourKey, count: { $gt: 0 } },
+      { $inc: { count: -1 } }
+    ).catch(() => {});
+    return {
+      allowed: false,
+      message: `Daily claim submission limit reached. Limit: ${dailyLimit} per day.`
+    };
+  }
+
+  return { allowed: true };
+}
 
 /**
  * POST /api/claims
@@ -120,60 +188,7 @@ router.post("/", async (req, res, next) => {
     }
     const { claimType, reference, claimedAmountPaise, description } = parseResult.data;
 
-    // 4. Rate Limiting Guardrail per Customer
-    const hourlyLimit = getHourlyRateLimit();
-    const dailyLimit = getDailyRateLimit();
-
-    const oneHourAgo = new Date(Date.now() - 3600000);
-    const hourlyCount = await CustomerClaim.countDocuments({
-      tenantId,
-      customerId,
-      createdAt: { $gte: oneHourAgo }
-    });
-    if (hourlyCount >= hourlyLimit) {
-      return res.status(429).json({
-        error: "RATE_LIMIT_EXCEEDED",
-        message: `Too many claims submitted in the last hour. Limit: ${hourlyLimit} per hour.`
-      });
-    }
-
-    const oneDayAgo = new Date(Date.now() - 86400000);
-    const dailyCount = await CustomerClaim.countDocuments({
-      tenantId,
-      customerId,
-      createdAt: { $gte: oneDayAgo }
-    });
-    if (dailyCount >= dailyLimit) {
-      return res.status(429).json({
-        error: "RATE_LIMIT_EXCEEDED",
-        message: `Daily claim submission limit reached. Limit: ${dailyLimit} per day.`
-      });
-    }
-
-    // 5. Fail-Closed Audit Intent
-    try {
-      await createAuditEvent({
-        actorType: "HUMAN",
-        actorId: req.user.userId || customerId,
-        action: "CLAIM_SUBMISSION_REQUESTED",
-        entityType: "CUSTOMER_CLAIM",
-        entityId: idempotencyKey,
-        tenantId,
-        metadata: {
-          customerId,
-          claimType,
-          reference,
-          idempotencyKey
-        }
-      });
-    } catch (auditErr) {
-      return res.status(503).json({
-        error: "AUDIT_UNAVAILABLE",
-        message: "Audit service unavailable; claim submission cannot proceed safely."
-      });
-    }
-
-    // 6. Sanitization and Deterministic Content Hashing
+    // 4. Sanitization and Deterministic Content Hashing
     const sanitizedDesc = sanitizeClaimDescription(description);
     const referenceValue = reference.trim();
     const referenceType = referenceValue.startsWith("pay_")
@@ -190,7 +205,7 @@ router.post("/", async (req, res, next) => {
       description: sanitizedDesc
     });
 
-    // 7. Idempotency Check on { tenantId, customerId, idempotencyKey }
+    // 5. Idempotency Check BEFORE Rate Limiting (so legitimate retries always resolve to 200 or 409)
     const existingClaim = await CustomerClaim.findOne({
       tenantId,
       customerId,
@@ -208,7 +223,7 @@ router.post("/", async (req, res, next) => {
       // Re-used key with different payload -> 409 Conflict
       await createAuditEvent({
         actorType: "HUMAN",
-        actorId: req.user.userId || customerId,
+        actorId: req.user.sub || req.user.userId || customerId,
         action: "CLAIM_SUBMISSION_FAILED",
         entityType: "CUSTOMER_CLAIM",
         entityId: existingClaim.claimId,
@@ -217,10 +232,42 @@ router.post("/", async (req, res, next) => {
           reason: "IDEMPOTENCY_CONFLICT",
           idempotencyKey
         }
-      });
+      }).catch(() => {});
       return res.status(409).json({
         error: "IDEMPOTENCY_CONFLICT",
         message: "Idempotency key has already been used with different claim content."
+      });
+    }
+
+    // 6. Atomic Rate Limiting Guardrail per Customer (new claims only)
+    const rateCheck = await reserveClaimRateLimitSlot({ tenantId, customerId });
+    if (!rateCheck.allowed) {
+      return res.status(429).json({
+        error: "RATE_LIMIT_EXCEEDED",
+        message: rateCheck.message
+      });
+    }
+
+    // 7. Fail-Closed Audit Intent
+    try {
+      await createAuditEvent({
+        actorType: "HUMAN",
+        actorId: req.user.sub || req.user.userId || customerId,
+        action: "CLAIM_SUBMISSION_REQUESTED",
+        entityType: "CUSTOMER_CLAIM",
+        entityId: idempotencyKey,
+        tenantId,
+        metadata: {
+          customerId,
+          claimType,
+          reference,
+          idempotencyKey
+        }
+      });
+    } catch (auditErr) {
+      return res.status(503).json({
+        error: "AUDIT_UNAVAILABLE",
+        message: "Audit service unavailable; claim submission cannot proceed safely."
       });
     }
 
@@ -293,14 +340,19 @@ router.post("/", async (req, res, next) => {
           discrepancyCategory: "STATUS_MISMATCH"
         });
       } else {
+        let caseModified = false;
         if (!caseDoc.gatewayPaymentId && matchedPayment?.gatewayPaymentId) {
           caseDoc.gatewayPaymentId = matchedPayment.gatewayPaymentId;
+          caseModified = true;
         }
         if (
           caseDoc.customerDebitStatus === "UNKNOWN" ||
           caseDoc.customerDebitStatus === "DEBIT_NONE"
         ) {
           caseDoc.customerDebitStatus = "DEBIT_REPORTED";
+          caseModified = true;
+        }
+        if (caseModified) {
           await caseDoc.save();
         }
       }
@@ -346,21 +398,41 @@ router.post("/", async (req, res, next) => {
       createdAt: new Date()
     });
 
-    // 10. Write Outcome Audit Event
-    await createAuditEvent({
-      actorType: "HUMAN",
-      actorId: req.user.userId || customerId,
-      action: "CLAIM_SUBMITTED",
-      entityType: "CUSTOMER_CLAIM",
-      entityId: newClaim.claimId,
-      tenantId,
-      metadata: {
-        claimId: newClaim.claimId,
-        claimType: newClaim.claimType,
-        linkStatus: newClaim.linkStatus,
-        linkedCaseId: newClaim.linkedCaseId
-      }
-    });
+    // 10. Write Outcome Audit Event (fail closed with recoverable claim preserved under idempotencyKey)
+    try {
+      await createAuditEvent({
+        actorType: "HUMAN",
+        actorId: req.user.sub || req.user.userId || customerId,
+        action: "CLAIM_SUBMITTED",
+        entityType: "CUSTOMER_CLAIM",
+        entityId: newClaim.claimId,
+        tenantId,
+        metadata: {
+          claimId: newClaim.claimId,
+          claimType: newClaim.claimType,
+          linkStatus: newClaim.linkStatus,
+          linkedCaseId: newClaim.linkedCaseId
+        }
+      });
+    } catch (auditErr) {
+      await createAuditEvent({
+        actorType: "SYSTEM",
+        actorId: "claim-intake-service",
+        action: "CLAIM_SUBMISSION_FAILED",
+        entityType: "CUSTOMER_CLAIM",
+        entityId: newClaim.claimId,
+        tenantId,
+        metadata: {
+          reason: "OUTCOME_AUDIT_FAILED",
+          idempotencyKey,
+          recoverable: true
+        }
+      }).catch(() => {});
+      return res.status(503).json({
+        error: "AUDIT_UNAVAILABLE",
+        message: "Claim recorded pending audit confirmation. Please retry with the same Idempotency-Key."
+      });
+    }
 
     // Response: Identical shape for LINKED and UNLINKED
     return res.status(201).json({
@@ -388,15 +460,17 @@ router.get("/", async (req, res, next) => {
     }
 
     const { tenantId, customerId } = req.user;
-    if (!tenantId || !customerId) {
+    if (!tenantId || tenantId === "unassigned_provider_quarantine" || !customerId) {
       return res.status(403).json({
         error: "FORBIDDEN",
         message: "Valid customer credentials required."
       });
     }
 
-    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 10));
+    const safePage = Number(req.query.page);
+    const safeLimit = Number(req.query.limit);
+    const page = Number.isInteger(safePage) && safePage >= 1 ? safePage : 1;
+    const limit = Number.isInteger(safeLimit) && safeLimit >= 1 ? Math.min(50, safeLimit) : 10;
     const skip = (page - 1) * limit;
 
     const query = { tenantId, customerId };
@@ -423,6 +497,7 @@ router.get("/", async (req, res, next) => {
         page,
         limit,
         total,
+        pages: Math.ceil(total / limit),
         totalPages: Math.ceil(total / limit)
       }
     });
@@ -446,6 +521,12 @@ router.get("/:claimId", async (req, res, next) => {
     }
 
     const { tenantId, customerId } = req.user;
+    if (!tenantId || tenantId === "unassigned_provider_quarantine" || !customerId) {
+      return res.status(403).json({
+        error: "FORBIDDEN",
+        message: "Valid customer credentials required."
+      });
+    }
     const { claimId } = req.params;
 
     const claim = await CustomerClaim.findOne({

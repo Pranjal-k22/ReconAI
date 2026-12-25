@@ -29,9 +29,30 @@ const app = express();
 
 // Security middleware
 app.use(helmet());
+// Strict explicit CORS origin allowlist (never wildcard '*' with credentials)
+const configuredOrigins = String(env.CLIENT_URL || "")
+  .split(",")
+  .map((o) => o.trim())
+  .filter(Boolean);
+const allowedOrigins = new Set(
+  configuredOrigins.length > 0
+    ? configuredOrigins
+    : ["http://localhost:5173", "http://127.0.0.1:5173"]
+);
+if (env.NODE_ENV !== "production") {
+  allowedOrigins.add("http://localhost:5173");
+  allowedOrigins.add("http://127.0.0.1:5173");
+}
+
 app.use(
   cors({
-    origin: env.CLIENT_URL || "http://localhost:5173",
+    origin: (origin, callback) => {
+      // Allow non-browser requests (no Origin header) and explicitly allowed origins
+      if (!origin || allowedOrigins.has(origin)) {
+        return callback(null, true);
+      }
+      return callback(null, false);
+    },
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     credentials: true
   })

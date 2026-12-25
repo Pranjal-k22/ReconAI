@@ -12,6 +12,7 @@ import { AiInvestigationRun } from "../../src/models/AiInvestigationRun.js";
 import { PaymentAction } from "../../src/models/PaymentAction.js";
 import { OrchestrationTask } from "../../src/models/OrchestrationTask.js";
 import { signUserToken, ROLES } from "../../src/services/auth/tokenService.js";
+import { seedAndSignTestUser } from "../helpers/testAuthHelper.js";
 import { validateTestDatabaseUri } from "../helpers/testDbGuard.js";
 
 const DEFAULT_TEST_URI = "mongodb://127.0.0.1:27017/reconai_test_quarantine_isolation";
@@ -30,7 +31,7 @@ describe("Quarantine Sentinel Tenant Isolation — Real MongoDB Integration", { 
     }
     await mongoose.connect(TEST_DB_URI, { serverSelectionTimeoutMS: 5000 });
 
-    adminToken = signUserToken({
+    adminToken = await seedAndSignTestUser({
       userId: "admin-quarantine-audit-tester",
       role: ROLES.ADMIN,
       tenantId: null

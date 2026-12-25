@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { submitCustomerClaim, fetchMyClaims } from "../api/claimsApi";
 import { parseInrToPaise } from "../utils/formatMoney";
 import { ShieldAlert, CheckCircle2, AlertCircle, FileText, Send, Clock } from "lucide-react";
@@ -16,6 +16,21 @@ export function MyClaimsPage() {
   const [claimsList, setClaimsList] = useState([]);
   const [loadingClaims, setLoadingClaims] = useState(true);
   const [claimsError, setClaimsError] = useState(null);
+
+  // Persist idempotency key per logical submission so network retries reuse the same key
+  const draftIdempotencyKeyRef = useRef(null);
+  const resetDraftKey = () => {
+    draftIdempotencyKeyRef.current = null;
+  };
+  const getOrCreateDraftKey = () => {
+    if (!draftIdempotencyKeyRef.current) {
+      draftIdempotencyKeyRef.current =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `idem_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+    }
+    return draftIdempotencyKeyRef.current;
+  };
 
   const loadMyClaims = useCallback(async () => {
     setLoadingClaims(true);
@@ -40,8 +55,8 @@ export function MyClaimsPage() {
     setErrorMessage(null);
 
     const trimmedRef = reference.trim();
-    if (!trimmedRef || trimmedRef.length < 3 || trimmedRef.length > 128) {
-      setErrorMessage("Reference is required and must be between 3 and 128 characters.");
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(trimmedRef)) {
+      setErrorMessage("Reference is required and must be 1 to 64 characters using only letters, numbers, hyphens, or underscores.");
       return;
     }
 
@@ -63,10 +78,7 @@ export function MyClaimsPage() {
     setIsSubmitting(true);
 
     try {
-      const idempotencyKey =
-        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-          ? crypto.randomUUID()
-          : `idem_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+      const idempotencyKey = getOrCreateDraftKey();
 
       const payload = {
         claimType,
@@ -87,7 +99,8 @@ export function MyClaimsPage() {
           "Your claim has been recorded. Our automated systems and operations teams will cross-check provider records. Claims do not automatically issue refunds."
       });
 
-      // Reset form
+      // Reset form and logical submission key after confirmed success
+      resetDraftKey();
       setReference("");
       setClaimedAmountInr("");
       setDescription("");
@@ -164,7 +177,10 @@ export function MyClaimsPage() {
             <select
               id="claimType"
               value={claimType}
-              onChange={(e) => setClaimType(e.target.value)}
+              onChange={(e) => {
+                setClaimType(e.target.value);
+                resetDraftKey();
+              }}
               className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
             >
               <option value="DEBIT_NOT_CONFIRMED">Debit Not Confirmed (Money deducted but pending or failed)</option>
@@ -180,14 +196,18 @@ export function MyClaimsPage() {
               id="reference"
               type="text"
               required
-              minLength={3}
-              maxLength={128}
+              minLength={1}
+              maxLength={64}
+              pattern="[A-Za-z0-9_-]{1,64}"
               value={reference}
-              onChange={(e) => setReference(e.target.value)}
+              onChange={(e) => {
+                setReference(e.target.value);
+                resetDraftKey();
+              }}
               placeholder="e.g. ord_order12345 or pay_gatewayPaymentId"
               className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
-            <p className="text-xs text-gray-400 mt-1">Order ID or Gateway Payment ID (3 to 128 characters)</p>
+            <p className="text-xs text-gray-400 mt-1">Order ID or Gateway Payment ID (1 to 64 characters: A-Z, a-z, 0-9, _, -)</p>
           </div>
 
           <div>
@@ -198,7 +218,10 @@ export function MyClaimsPage() {
               id="claimedAmountInr"
               type="text"
               value={claimedAmountInr}
-              onChange={(e) => setClaimedAmountInr(e.target.value)}
+              onChange={(e) => {
+                setClaimedAmountInr(e.target.value);
+                resetDraftKey();
+              }}
               placeholder="e.g. 250.00"
               className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
@@ -221,7 +244,10 @@ export function MyClaimsPage() {
               rows={3}
               maxLength={1000}
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onChange={(e) => {
+                setDescription(e.target.value);
+                resetDraftKey();
+              }}
               placeholder="Provide any relevant details about what you observed..."
               className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
@@ -229,7 +255,7 @@ export function MyClaimsPage() {
 
           <button
             type="submit"
-            disabled={isSubmitting || reference.trim().length < 3}
+            disabled={isSubmitting || reference.trim().length < 1}
             data-testid="submit-claim-button"
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-2.5 bg-indigo-600 text-white font-medium text-sm rounded-md hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition"
           >
@@ -265,7 +291,7 @@ export function MyClaimsPage() {
                 <tr>
                   <th className="px-4 py-3 font-medium">Received At</th>
                   <th className="px-4 py-3 font-medium">Claim Type</th>
-                  <th className="px-4 py-3 font-medium">Reference</th>
+                  <th className="px-4 py-3 font-medium">Claim ID</th>
                   <th className="px-4 py-3 font-medium">Status / Notice</th>
                 </tr>
               </thead>
@@ -273,7 +299,9 @@ export function MyClaimsPage() {
                 {claimsList.map((c) => (
                   <tr key={c.claimId} className="hover:bg-gray-50">
                     <td className="px-4 py-3 whitespace-nowrap text-gray-600 text-xs">
-                      {c.receivedAt ? new Date(c.receivedAt).toLocaleString("en-IN") : "-"}
+                      {(c.createdAt || c.receivedAt)
+                        ? new Date(c.createdAt || c.receivedAt).toLocaleString("en-IN")
+                        : "Timestamp unavailable"}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-800">
@@ -281,7 +309,7 @@ export function MyClaimsPage() {
                       </span>
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap font-mono text-xs text-gray-700">
-                      {c.reference}
+                      {c.claimId || c.reference || "—"}
                     </td>
                     <td className="px-4 py-3 text-xs text-gray-500">
                       {c.message || "Claim recorded (unverified)"}

@@ -10,11 +10,12 @@ import * as razorpayStatusService from "../services/razorpay/razorpayStatusServi
  */
 export const syncPayments = asyncHandler(async (req, res) => {
   const validated = syncPaymentsSchema.parse(req.body || {});
+  const actorId = req.user?.sub || req.user?.userId || "system-sync";
 
   const summary = await paymentSyncService.syncRazorpayPayments({
     from: validated.from,
     to: validated.to,
-    actorId: validated.actorId
+    actorId
   });
 
   res.status(200).json({
@@ -29,12 +30,13 @@ export const syncPayments = asyncHandler(async (req, res) => {
  */
 export const syncSettlements = asyncHandler(async (req, res) => {
   const validated = syncSettlementsSchema.parse(req.body || {});
+  const actorId = req.user?.sub || req.user?.userId || "system-sync";
 
   const summary = await settlementSyncService.syncRazorpaySettlements({
     year: validated.year,
     month: validated.month,
     day: validated.day,
-    actorId: validated.actorId
+    actorId
   });
 
   res.status(200).json({

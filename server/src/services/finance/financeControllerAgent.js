@@ -33,7 +33,9 @@ export async function runFinanceControllerBatch({
   sourceMode = "SYNTHETIC",
   importBatchId = "BATCH-DEMO-V1",
   datasetVersion = "RECONAI_DEMO_V1",
-  autoInvestigate = true
+  autoInvestigate = true,
+  tenantId = null,
+  actorId = "finance-controller-agent"
 } = {}) {
   if (sourceMode !== "SYNTHETIC") {
     throw AppError.badRequest(`Source mode '${sourceMode}' is not supported yet. Only 'SYNTHETIC' mode is supported.`);
@@ -44,6 +46,7 @@ export async function runFinanceControllerBatch({
   // 1. Create PENDING run document in IDLE state
   const controllerDoc = await FinanceControllerRun.create({
     runId,
+    tenantId,
     name,
     sourceMode,
     importBatchId,
@@ -96,11 +99,11 @@ export async function runFinanceControllerBatch({
     controllerDoc.progressPercent = 30;
     await controllerDoc.save();
 
-    // Verify all records have valid non-negative integer paise amounts
+    // Verify all records have valid non-negative safe integer paise amounts
     let totalInputAmountPaise = 0;
     for (const order of merchantOrders) {
-      if (typeof order.amountPaise !== "number" || order.amountPaise < 0) {
-        throw AppError.badRequest(`Invalid order amount for merchantOrderId '${order.merchantOrderId}'`);
+      if (!Number.isSafeInteger(order.amountPaise) || order.amountPaise < 0) {
+        throw AppError.badRequest(`Invalid order amount for merchantOrderId '${order.merchantOrderId}': must be a non-negative safe integer in paise`);
       }
       totalInputAmountPaise += order.amountPaise;
     }
@@ -456,14 +459,16 @@ export async function runFinanceControllerBatch({
 }
 
 /**
- * Retrieves a Finance Controller run document by runId.
+ * Retrieves a Finance Controller run document by runId with optional tenant scoping.
  */
-export async function getControllerRunById(runId) {
+export async function getControllerRunById(runId, tenantId = null) {
   if (!runId) {
     throw AppError.badRequest("runId is required");
   }
 
-  const run = await FinanceControllerRun.findOne({ runId }).lean();
+  const query = { runId };
+  if (tenantId) query.tenantId = String(tenantId).trim();
+  const run = await FinanceControllerRun.findOne(query).lean();
   if (!run) {
     throw AppError.notFound(`FinanceControllerRun not found for runId '${runId}'`);
   }
@@ -471,14 +476,17 @@ export async function getControllerRunById(runId) {
 }
 
 /**
- * Lists historical Finance Controller runs with pagination.
+ * Lists historical Finance Controller runs with pagination and optional tenant scoping.
  */
-export async function listControllerRuns({ page = 1, limit = 20, status = null } = {}) {
+export async function listControllerRuns({ page = 1, limit = 20, status = null, tenantId = null } = {}) {
   const query = {};
   if (status) query.status = status;
+  if (tenantId) query.tenantId = String(tenantId).trim();
 
-  const p = Math.max(1, parseInt(page, 10) || 1);
-  const l = Math.min(100, Math.max(1, parseInt(limit, 10) || 20));
+  const safePage = Number(page);
+  const safeLimit = Number(limit);
+  const p = Number.isInteger(safePage) && safePage >= 1 ? safePage : 1;
+  const l = Number.isInteger(safeLimit) && safeLimit >= 1 ? Math.min(100, safeLimit) : 20;
   const skip = (p - 1) * l;
 
   const [runs, total] = await Promise.all([
@@ -500,8 +508,8 @@ export async function listControllerRuns({ page = 1, limit = 20, status = null }
 /**
  * Retrieves the complete Track 4 Finance Controller Report for a run.
  */
-export async function getControllerRunReport(runId) {
-  const run = await getControllerRunById(runId);
+export async function getControllerRunReport(runId, tenantId = null) {
+  const run = await getControllerRunById(runId, tenantId);
   if (!run.report) {
     throw AppError.notFound(`Report not found for FinanceControllerRun '${runId}'`);
   }
@@ -511,8 +519,8 @@ export async function getControllerRunReport(runId) {
 /**
  * Retrieves lightweight status and state machine progress for a controller run.
  */
-export async function getControllerRunStatus(runId) {
-  const run = await getControllerRunById(runId);
+export async function getControllerRunStatus(runId, tenantId = null) {
+  const run = await getControllerRunById(runId, tenantId);
   return {
     runId: run.runId,
     name: run.name,

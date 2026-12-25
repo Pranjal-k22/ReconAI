@@ -13,14 +13,17 @@ import { Pagination } from "../components/common/Pagination";
 import { formatDate } from "../utils/date";
 import { formatEnumLabel } from "../utils/enum";
 
+import { useAuth } from "../context/AuthContext";
+
 export default function AuditTrailPage() {
+  const { isAuthenticated, loading: authLoading } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   const [events, setEvents] = useState([]);
-  const [pagination, setPagination] = useState({ page: 1, limit: 15, totalRecords: 0, totalPages: 1 });
+  const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0, pages: 1 });
 
   // Event Inspect Modal
   const [selectedEvent, setSelectedEvent] = useState(null);
@@ -34,6 +37,7 @@ export default function AuditTrailPage() {
   const currentPage = parseInt(searchParams.get("page") || "1", 10);
 
   const fetchAuditLogs = useCallback(async () => {
+    if (authLoading || !isAuthenticated) return;
     setLoading(true);
     setError(null);
     try {
@@ -46,14 +50,14 @@ export default function AuditTrailPage() {
         limit: 15
       });
 
-      setEvents(data.events || []);
-      setPagination(data.pagination || { page: 1, limit: 15, totalRecords: 0, totalPages: 1 });
+      setEvents(data?.logs || data?.events || []);
+      setPagination(data?.pagination || { page: 1, limit: 15, total: 0, pages: 1 });
     } catch (err) {
       setError(err.message || "Failed to query audit trail.");
     } finally {
       setLoading(false);
     }
-  }, [runIdFilter, actionFilter, entityTypeFilter, actorTypeFilter, currentPage]);
+  }, [authLoading, isAuthenticated, runIdFilter, actionFilter, entityTypeFilter, actorTypeFilter, currentPage]);
 
   useEffect(() => {
     fetchAuditLogs();

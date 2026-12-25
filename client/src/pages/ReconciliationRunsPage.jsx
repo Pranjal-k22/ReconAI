@@ -12,8 +12,10 @@ import { EmptyState } from "../components/common/EmptyState";
 import { Pagination } from "../components/common/Pagination";
 import { formatDate, formatDuration } from "../utils/date";
 import { useToast } from "../components/common/ToastContext";
+import { useAuth } from "../context/AuthContext";
 
 export default function ReconciliationRunsPage() {
+  const { isAuthenticated, loading: authLoading } = useAuth();
   const navigate = useNavigate();
   const { addToast } = useToast();
 
@@ -22,21 +24,22 @@ export default function ReconciliationRunsPage() {
   const [error, setError] = useState(null);
 
   const [runs, setRuns] = useState([]);
-  const [pagination, setPagination] = useState({ page: 1, limit: 10, totalRecords: 0, totalPages: 1 });
+  const [pagination, setPagination] = useState({ page: 1, limit: 10, total: 0, pages: 1 });
 
   const fetchRuns = useCallback(async (page = 1) => {
+    if (authLoading || !isAuthenticated) return;
     setLoading(true);
     setError(null);
     try {
       const data = await getRuns({ page, limit: 10 });
-      setRuns(data.runs || []);
-      setPagination(data.pagination || { page: 1, limit: 10, totalRecords: 0, totalPages: 1 });
+      setRuns(data?.runs || []);
+      setPagination(data?.pagination || { page: 1, limit: 10, total: 0, pages: 1 });
     } catch (err) {
       setError(err.message || "Failed to load reconciliation runs.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [authLoading, isAuthenticated]);
 
   useEffect(() => {
     fetchRuns(1);
@@ -112,23 +115,23 @@ export default function ReconciliationRunsPage() {
                         {run.runId}
                       </td>
                       <td className="px-4 py-3">
-                        <div className="font-medium text-slate-800">{run.runName || "Recon Run"}</div>
+                        <div className="font-medium text-slate-800">{run.name || run.runName || "Recon Run"}</div>
                         <div className="text-[10px] text-slate-500">{run.sourceMode}</div>
                       </td>
                       <td className="px-4 py-3">
                         <StatusBadge status={run.status} />
                       </td>
                       <td className="px-4 py-3 text-right font-medium text-slate-800">
-                        {run.processedRecords}
+                        {run.processedRecords ?? 0}
                       </td>
                       <td className="px-4 py-3 text-right font-semibold text-emerald-600">
-                        {run.autoReconciledCount}
+                        {run.metrics?.autoReconciledCount ?? run.autoReconciledCount ?? 0}
                       </td>
                       <td className="px-4 py-3 text-right font-semibold text-amber-600">
-                        {run.needsHumanReviewCount}
+                        {run.metrics?.exceptionCount ?? run.needsHumanReviewCount ?? 0}
                       </td>
                       <td className="px-4 py-3 text-right text-slate-600 font-mono">
-                        {formatDuration(run.executionDurationMs)}
+                        {formatDuration(run.durationMs ?? run.executionDurationMs)}
                       </td>
                       <td className="px-4 py-3 text-slate-600">{formatDate(run.startedAt)}</td>
                       <td className="px-4 py-3 text-center">

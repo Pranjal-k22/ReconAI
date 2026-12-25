@@ -11,6 +11,7 @@ import { AiInvestigationRun } from "../../src/models/AiInvestigationRun.js";
 import { PolicyDecision } from "../../src/models/PolicyDecision.js";
 import { ProviderOperation } from "../../src/models/ProviderOperation.js";
 import { signUserToken, ROLES } from "../../src/services/auth/tokenService.js";
+import { seedAndSignTestUser } from "../helpers/testAuthHelper.js";
 import { validateTestDatabaseUri } from "../helpers/testDbGuard.js";
 
 const DEFAULT_TEST_URI = "mongodb://127.0.0.1:27017/reconai_test_workspace_contract";
@@ -31,13 +32,13 @@ describe("Workspace Read API Contract Invariant Tests (Real MongoDB)", { timeout
     }
     await mongoose.connect(TEST_DB_URI, { serverSelectionTimeoutMS: 5000 });
 
-    adminToken = signUserToken({
+    adminToken = await seedAndSignTestUser({
       userId: "usr_admin_contract",
       role: ROLES.ADMIN,
       tenantId: null
     });
 
-    shopToken = signUserToken({
+    shopToken = await seedAndSignTestUser({
       userId: "usr_shop_contract",
       role: ROLES.SHOP,
       tenantId: TENANT

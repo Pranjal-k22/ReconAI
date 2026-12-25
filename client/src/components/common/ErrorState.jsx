@@ -8,20 +8,11 @@ export function ErrorState({
   message = "An error occurred while communicating with the ReconAI backend.",
   onRetry
 }) {
-  const { openLoginModal, login } = useAuth();
+  const { openLoginModal } = useAuth();
   const isAuthError =
     message?.toLowerCase().includes("authentication required") ||
     message?.toLowerCase().includes("missing token") ||
     message?.toLowerCase().includes("unauthorized");
-
-  async function handleQuickDemoConnect() {
-    await login("admin@reconai.com", "AdminPassword123!");
-    if (onRetry) {
-      onRetry();
-    } else {
-      window.location.reload();
-    }
-  }
 
   return (
     <div className="flex flex-col items-center justify-center p-8 text-center bg-rose-50/50 border border-rose-200 rounded-xl my-4">
@@ -33,13 +24,8 @@ export function ErrorState({
 
       <div className="flex items-center gap-2">
         {isAuthError && (
-          <Button size="sm" variant="primary" icon={KeyRound} onClick={handleQuickDemoConnect}>
-            Sign In with Admin Account
-          </Button>
-        )}
-        {isAuthError && (
-          <Button size="sm" variant="secondary" onClick={openLoginModal}>
-            Choose Profile
+          <Button size="sm" variant="primary" icon={KeyRound} onClick={openLoginModal}>
+            Sign In
           </Button>
         )}
         {!isAuthError && onRetry && (

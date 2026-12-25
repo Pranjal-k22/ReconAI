@@ -4,35 +4,112 @@ import { AppError } from "../../utils/AppError.js";
 /**
  * ReconAI 2.0 - Investigation Cost Guard Service
  *
- * Prevents runaway LLM API costs by enforcing conservative, MongoDB-persisted
+ * Prevents runaway LLM API costs by enforcing strict, MongoDB-persisted
  * rate limits and daily caps per administrator and per tenant.
  *
- * State lives strictly in MongoDB ('investigationratelimits' collection with TTL indexing),
- * persisting across server restarts and multiple process instances.
+ * Uses atomic conditional increments to eliminate TOCTOU race conditions
+ * under concurrent requests, persisting across restarts and instances.
  */
+
+export function parseLimitEnv(envName, defaultValue) {
+  const raw = process.env[envName];
+  if (raw === undefined || raw === null || String(raw).trim() === "") {
+    return defaultValue;
+  }
+  const str = String(raw).trim();
+  if (!/^\d+$/.test(str)) {
+    throw new AppError(
+      `Invalid cost guard configuration: ${envName} must be a non-negative integer (got '${raw}')`,
+      500,
+      "INVALID_CONFIG"
+    );
+  }
+  const parsed = Number(str);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) {
+    throw new AppError(
+      `Invalid cost guard configuration: ${envName} must be a safe non-negative integer`,
+      500,
+      "INVALID_CONFIG"
+    );
+  }
+  return parsed;
+}
 
 export const getAdminHourlyLimit = () =>
-  parseInt(process.env.INVESTIGATION_LIMIT_ADMIN_HOURLY, 10) || 10;
+  parseLimitEnv("INVESTIGATION_LIMIT_ADMIN_HOURLY", 10);
 
 export const getAdminDailyLimit = () =>
-  parseInt(process.env.INVESTIGATION_LIMIT_ADMIN_DAILY, 10) || 50;
+  parseLimitEnv("INVESTIGATION_LIMIT_ADMIN_DAILY", 50);
 
 export const getTenantHourlyLimit = () =>
-  parseInt(process.env.INVESTIGATION_LIMIT_TENANT_HOURLY, 10) || 30;
+  parseLimitEnv("INVESTIGATION_LIMIT_TENANT_HOURLY", 30);
 
 export const getTenantDailyLimit = () =>
-  parseInt(process.env.INVESTIGATION_LIMIT_TENANT_DAILY, 10) || 150;
+  parseLimitEnv("INVESTIGATION_LIMIT_TENANT_DAILY", 150);
 
 /**
- * Checks whether the proposed investigation call exceeds admin or tenant limits.
- * Throws AppError(429) if any limit is reached.
- *
- * @param {Object} params
- * @param {string} params.adminId
- * @param {string} params.tenantId
- * @param {number} [params.nowMs=Date.now()]
+ * Atomically increments a single bucket counter strictly if count < limit.
+ * Returns true if slot acquired, false if limit reached.
  */
-export async function checkInvestigationCostGuard({ adminId, tenantId, nowMs = Date.now() }) {
+export async function tryAtomicIncrementBucket({
+  key,
+  scope,
+  adminId = null,
+  tenantId = null,
+  limit,
+  expiresAt
+}) {
+  if (limit <= 0) {
+    return false;
+  }
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const doc = await InvestigationRateLimit.findOneAndUpdate(
+        { key, count: { $lt: limit } },
+        {
+          $inc: { count: 1 },
+          $setOnInsert: {
+            scope,
+            adminId,
+            tenantId,
+            expiresAt
+          }
+        },
+        { upsert: attempt === 0, new: true, setDefaultsOnInsert: true }
+      );
+      return Boolean(doc);
+    } catch (err) {
+      // E11000 on attempt 0 means another concurrent request inserted the bucket doc first;
+      // retry strictly as a non-upsert conditional increment (count < limit).
+      if (err && err.code === 11000) {
+        if (attempt === 0) continue;
+        return false;
+      }
+      throw err;
+    }
+  }
+  return false;
+}
+
+async function rollbackBuckets(acquiredKeys) {
+  if (!acquiredKeys.length) return;
+  await Promise.all(
+    acquiredKeys.map((key) =>
+      InvestigationRateLimit.updateOne(
+        { key, count: { $gt: 0 } },
+        { $inc: { count: -1 } }
+      ).catch(() => {})
+    )
+  );
+}
+
+/**
+ * Atomically reserves one investigation slot across all 4 admin/tenant hourly/daily buckets.
+ * Rolls back acquired buckets if any later bucket exceeds its cap.
+ * Throws AppError(429) if any limit is reached.
+ */
+export async function reserveInvestigationCostSlot({ adminId, tenantId, nowMs = Date.now() }) {
   const cleanAdminId = String(adminId || "unknown_admin").trim();
   const cleanTenantId = String(tenantId || "unknown_tenant").trim();
 
@@ -44,118 +121,78 @@ export async function checkInvestigationCostGuard({ adminId, tenantId, nowMs = D
   const hourBucket = Math.floor(nowMs / 3600000);
   const dayBucket = Math.floor(nowMs / 86400000);
 
-  const adminHourKey = `admin_hourly:${cleanAdminId}:${hourBucket}`;
-  const adminDayKey = `admin_daily:${cleanAdminId}:${dayBucket}`;
-  const tenantHourKey = `tenant_hourly:${cleanTenantId}:${hourBucket}`;
-  const tenantDayKey = `tenant_daily:${cleanTenantId}:${dayBucket}`;
-
-  // Query existing counters in parallel
-  const [adminHourDoc, adminDayDoc, tenantHourDoc, tenantDayDoc] = await Promise.all([
-    InvestigationRateLimit.findOne({ key: adminHourKey }).lean(),
-    InvestigationRateLimit.findOne({ key: adminDayKey }).lean(),
-    InvestigationRateLimit.findOne({ key: tenantHourKey }).lean(),
-    InvestigationRateLimit.findOne({ key: tenantDayKey }).lean()
-  ]);
-
-  if ((adminHourDoc?.count || 0) >= adminHourlyLimit) {
-    throw new AppError(
-      `Investigation cost guard exceeded: Admin hourly limit of ${adminHourlyLimit} reached. Please wait before running further investigations.`,
-      429,
-      "RATE_LIMIT_EXCEEDED"
-    );
-  }
-
-  if ((adminDayDoc?.count || 0) >= adminDailyLimit) {
-    throw new AppError(
-      `Investigation cost guard exceeded: Admin daily cap of ${adminDailyLimit} reached. Please wait before running further investigations.`,
-      429,
-      "RATE_LIMIT_EXCEEDED"
-    );
-  }
-
-  if ((tenantHourDoc?.count || 0) >= tenantHourlyLimit) {
-    throw new AppError(
-      `Investigation cost guard exceeded: Tenant hourly limit of ${tenantHourlyLimit} reached. Please wait before running further investigations.`,
-      429,
-      "RATE_LIMIT_EXCEEDED"
-    );
-  }
-
-  if ((tenantDayDoc?.count || 0) >= tenantDailyLimit) {
-    throw new AppError(
-      `Investigation cost guard exceeded: Tenant daily cap of ${tenantDailyLimit} reached. Please wait before running further investigations.`,
-      429,
-      "RATE_LIMIT_EXCEEDED"
-    );
-  }
-}
-
-/**
- * Atomically increments the cost guard counters in MongoDB.
- *
- * @param {Object} params
- * @param {string} params.adminId
- * @param {string} params.tenantId
- * @param {number} [params.nowMs=Date.now()]
- */
-export async function recordInvestigationCostUsage({ adminId, tenantId, nowMs = Date.now() }) {
-  const cleanAdminId = String(adminId || "unknown_admin").trim();
-  const cleanTenantId = String(tenantId || "unknown_tenant").trim();
-
-  const hourBucket = Math.floor(nowMs / 3600000);
-  const dayBucket = Math.floor(nowMs / 86400000);
-
-  // TTL expires after 2 hours for hourly, 2 days for daily
   const hourExpiresAt = new Date((hourBucket + 2) * 3600000);
   const dayExpiresAt = new Date((dayBucket + 2) * 86400000);
 
-  const updates = [
+  const buckets = [
     {
       key: `admin_hourly:${cleanAdminId}:${hourBucket}`,
       scope: "ADMIN_HOURLY",
       adminId: cleanAdminId,
       tenantId: null,
-      expiresAt: hourExpiresAt
+      limit: adminHourlyLimit,
+      expiresAt: hourExpiresAt,
+      message: `Investigation cost guard exceeded: Admin hourly limit of ${adminHourlyLimit} reached. Please wait before running further investigations.`
     },
     {
       key: `admin_daily:${cleanAdminId}:${dayBucket}`,
       scope: "ADMIN_DAILY",
       adminId: cleanAdminId,
       tenantId: null,
-      expiresAt: dayExpiresAt
+      limit: adminDailyLimit,
+      expiresAt: dayExpiresAt,
+      message: `Investigation cost guard exceeded: Admin daily cap of ${adminDailyLimit} reached. Please wait before running further investigations.`
     },
     {
       key: `tenant_hourly:${cleanTenantId}:${hourBucket}`,
       scope: "TENANT_HOURLY",
       adminId: null,
       tenantId: cleanTenantId,
-      expiresAt: hourExpiresAt
+      limit: tenantHourlyLimit,
+      expiresAt: hourExpiresAt,
+      message: `Investigation cost guard exceeded: Tenant hourly limit of ${tenantHourlyLimit} reached. Please wait before running further investigations.`
     },
     {
       key: `tenant_daily:${cleanTenantId}:${dayBucket}`,
       scope: "TENANT_DAILY",
       adminId: null,
       tenantId: cleanTenantId,
-      expiresAt: dayExpiresAt
+      limit: tenantDailyLimit,
+      expiresAt: dayExpiresAt,
+      message: `Investigation cost guard exceeded: Tenant daily cap of ${tenantDailyLimit} reached. Please wait before running further investigations.`
     }
   ];
 
-  await Promise.all(
-    updates.map((u) =>
-      InvestigationRateLimit.findOneAndUpdate(
-        { key: u.key },
-        {
-          $inc: { count: 1 },
-          $setOnInsert: {
-            scope: u.scope,
-            adminId: u.adminId,
-            tenantId: u.tenantId,
-            expiresAt: u.expiresAt
-          }
-        },
-        { upsert: true, new: true, setDefaultsOnInsert: true }
-      )
-    )
-  );
+  // Fail fast if any limit is configured to 0 (disabled)
+  for (const b of buckets) {
+    if (b.limit <= 0) {
+      throw new AppError(b.message, 429, "RATE_LIMIT_EXCEEDED");
+    }
+  }
+
+  const acquired = [];
+  for (const b of buckets) {
+    const ok = await tryAtomicIncrementBucket(b);
+    if (!ok) {
+      await rollbackBuckets(acquired);
+      throw new AppError(b.message, 429, "RATE_LIMIT_EXCEEDED");
+    }
+    acquired.push(b.key);
+  }
 }
 
+/**
+ * Backwards-compatible alias: performs atomic reserve-before-call.
+ */
+export async function checkInvestigationCostGuard(params) {
+  return await reserveInvestigationCostSlot(params);
+}
+
+/**
+ * No-op retained for callers/tests that invoked record after check.
+ * Slots are now atomically reserved inside checkInvestigationCostGuard / reserveInvestigationCostSlot
+ * to prevent concurrent TOCTOU limit bypasses.
+ */
+export async function recordInvestigationCostUsage() {
+  return;
+}

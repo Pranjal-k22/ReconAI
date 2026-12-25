@@ -38,6 +38,29 @@ import { logger } from "../../config/logger.js";
  * Generates a stable unique Provider Operation ID.
  * Example: OP-20261012-A1B2C3D4
  */
+/**
+ * Records a post-provider-outcome audit event without erasing or misrepresenting
+ * an already-persisted financial outcome if audit persistence fails.
+ * Never triggers a financial retry.
+ */
+async function recordOutcomeAuditSafely(eventPayload) {
+  try {
+    await createAuditEvent(eventPayload);
+    return false;
+  } catch (auditErr) {
+    logger.error(
+      {
+        err: auditErr.message,
+        action: eventPayload.action,
+        entityId: eventPayload.entityId,
+        tenantId: eventPayload.tenantId
+      },
+      "CRITICAL: Provider outcome persisted but audit write failed; marking auditPending=true without retrying provider"
+    );
+    return true;
+  }
+}
+
 export function generateOperationId() {
   const dateStr = new Date().toISOString().replace(/[-:T.]/g, "").slice(0, 8);
   const randStr = crypto.randomBytes(4).toString("hex").toUpperCase();
@@ -413,7 +436,7 @@ export async function dispatchSandboxAction({
             { new: true }
           ).lean();
 
-          await createAuditEvent({
+          const auditPending = await recordOutcomeAuditSafely({
             actorType: "SYSTEM",
             actorId: "provider-dispatch-service",
             action: "PROVIDER_OUTCOME_RECORDED",
@@ -430,6 +453,7 @@ export async function dispatchSandboxAction({
           return {
             isDuplicate: true,
             dispatchBlocked: false,
+            ...(auditPending ? { auditPending: true } : {}),
             operation: sanitizeProviderPayload(updatedOp)
           };
         } else if (verifyResult.outcome === "VERIFIED_FAILED") {
@@ -452,7 +476,7 @@ export async function dispatchSandboxAction({
             { new: true }
           ).lean();
 
-          await createAuditEvent({
+          const auditPending = await recordOutcomeAuditSafely({
             actorType: "SYSTEM",
             actorId: "provider-dispatch-service",
             action: "PROVIDER_OUTCOME_RECORDED",
@@ -468,6 +492,7 @@ export async function dispatchSandboxAction({
           return {
             isDuplicate: true,
             dispatchBlocked: false,
+            ...(auditPending ? { auditPending: true } : {}),
             operation: sanitizeProviderPayload(updatedOp)
           };
         }
@@ -800,7 +825,7 @@ export async function dispatchSandboxAction({
       { new: true }
     ).lean();
 
-    await createAuditEvent({
+    const auditPending = await recordOutcomeAuditSafely({
       actorType: "SYSTEM",
       actorId: "provider-dispatch-service",
       action: "PROVIDER_OUTCOME_RECORDED",
@@ -818,6 +843,7 @@ export async function dispatchSandboxAction({
     return {
       isDuplicate: false,
       dispatchBlocked: false,
+      ...(auditPending ? { auditPending: true } : {}),
       operation: sanitizeProviderPayload(updatedOp)
     };
   }
@@ -876,7 +902,7 @@ export async function dispatchSandboxAction({
     { new: true }
   ).lean();
 
-  await createAuditEvent({
+  const auditPending = await recordOutcomeAuditSafely({
     actorType: "SYSTEM",
     actorId: "provider-dispatch-service",
     action: "PROVIDER_OUTCOME_RECORDED",
@@ -894,15 +920,18 @@ export async function dispatchSandboxAction({
   return {
     isDuplicate: false,
     dispatchBlocked: false,
+    ...(auditPending ? { auditPending: true } : {}),
     operation: sanitizeProviderPayload(finalOp)
   };
 }
 
 /**
  * Re-checks an existing ProviderOperation via read-only authoritative verification.
+ * Enforces tenant ownership and optional canonical caseId binding.
  */
 export async function recheckProviderOperationStatus({
   tenantId,
+  caseId = null,
   operationId,
   customFetch = null
 }) {
@@ -910,13 +939,26 @@ export async function recheckProviderOperationStatus({
     throw AppError.badRequest("tenantId and operationId are required");
   }
 
-  const op = await ProviderOperation.findOne({
+  const query = {
     tenantId: tenantId.trim(),
     operationId: operationId.trim()
-  });
+  };
+  if (caseId && String(caseId).trim()) {
+    query.caseId = String(caseId).trim();
+  }
+
+  const op = await ProviderOperation.findOne(query);
 
   if (!op) {
-    throw AppError.notFound(`ProviderOperation '${operationId}' not found for tenant '${tenantId}'`);
+    throw AppError.notFound(
+      caseId
+        ? `ProviderOperation '${operationId}' not found for case '${caseId}' in tenant '${tenantId}'`
+        : `ProviderOperation '${operationId}' not found for tenant '${tenantId}'`
+    );
+  }
+
+  if (caseId && op.caseId !== String(caseId).trim()) {
+    throw AppError.notFound(`ProviderOperation '${operationId}' does not belong to case '${caseId}'`);
   }
 
   if (!op.providerOperationId) {

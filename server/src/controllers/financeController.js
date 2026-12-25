@@ -2,13 +2,21 @@ import { asyncHandler } from "../utils/asyncHandler.js";
 import { createControllerRunSchema } from "../validators/financeValidators.js";
 import * as financeControllerAgent from "../services/finance/financeControllerAgent.js";
 
+function resolveScope(req) {
+  return req.tenantFilter || null;
+}
+
 /**
  * POST /api/finance-controller/run
  * Triggers an autonomous Track 4 Finance Controller Agent batch run.
  */
 export const createControllerRun = asyncHandler(async (req, res) => {
   const validated = createControllerRunSchema.parse(req.body);
-  const run = await financeControllerAgent.runFinanceControllerBatch(validated);
+  const run = await financeControllerAgent.runFinanceControllerBatch({
+    ...validated,
+    tenantId: resolveScope(req),
+    actorId: req.user?.sub || req.user?.userId || "finance-controller-agent"
+  });
 
   res.status(201).json({
     success: true,
@@ -22,7 +30,12 @@ export const createControllerRun = asyncHandler(async (req, res) => {
  */
 export const listControllerRuns = asyncHandler(async (req, res) => {
   const { page, limit, status } = req.query;
-  const data = await financeControllerAgent.listControllerRuns({ page, limit, status });
+  const data = await financeControllerAgent.listControllerRuns({
+    page,
+    limit,
+    status,
+    tenantId: resolveScope(req)
+  });
 
   res.status(200).json({
     success: true,
@@ -36,7 +49,7 @@ export const listControllerRuns = asyncHandler(async (req, res) => {
  */
 export const getControllerRun = asyncHandler(async (req, res) => {
   const { runId } = req.params;
-  const run = await financeControllerAgent.getControllerRunById(runId);
+  const run = await financeControllerAgent.getControllerRunById(runId, resolveScope(req));
 
   res.status(200).json({
     success: true,
@@ -50,7 +63,7 @@ export const getControllerRun = asyncHandler(async (req, res) => {
  */
 export const getControllerRunReport = asyncHandler(async (req, res) => {
   const { runId } = req.params;
-  const report = await financeControllerAgent.getControllerRunReport(runId);
+  const report = await financeControllerAgent.getControllerRunReport(runId, resolveScope(req));
 
   res.status(200).json({
     success: true,
@@ -64,7 +77,7 @@ export const getControllerRunReport = asyncHandler(async (req, res) => {
  */
 export const getControllerRunStatus = asyncHandler(async (req, res) => {
   const { runId } = req.params;
-  const statusInfo = await financeControllerAgent.getControllerRunStatus(runId);
+  const statusInfo = await financeControllerAgent.getControllerRunStatus(runId, resolveScope(req));
 
   res.status(200).json({
     success: true,

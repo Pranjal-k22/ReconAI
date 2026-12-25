@@ -78,6 +78,7 @@ export function computeClassifierRecordHash({
       gatewayPaymentId: paymentCase.gatewayPaymentId || null,
       merchantOrderId: paymentCase.merchantOrderId || null,
       resolutionCaseStatus: paymentCase.resolutionCaseStatus,
+      orderStatus: paymentCase.orderStatus || null,
       captureStatus: paymentCase.captureStatus || null,
       authorizationStatus: paymentCase.authorizationStatus || null,
       refundStatus: paymentCase.refundStatus || null,

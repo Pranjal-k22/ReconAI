@@ -27,7 +27,7 @@ export default function ReconciliationDetailPage() {
   const [evaluation, setEvaluation] = useState(null);
 
   const [results, setResults] = useState([]);
-  const [pagination, setPagination] = useState({ page: 1, limit: 10, totalRecords: 0, totalPages: 1 });
+  const [pagination, setPagination] = useState({ page: 1, limit: 10, total: 0, pages: 1 });
   const [exceptionMap, setExceptionMap] = useState({});
 
   // Filter states
@@ -59,7 +59,7 @@ export default function ReconciliationDetailPage() {
 
       const resultsData = await getRunResults(runId, params);
       setResults(resultsData.results || []);
-      setPagination(resultsData.pagination || { page: 1, limit: 10, totalRecords: 0, totalPages: 1 });
+      setPagination(resultsData?.pagination || { page: 1, limit: 10, total: 0, pages: 1 });
 
       // 3. Fetch associated exception IDs for links
       const excData = await getExceptions({ runId, limit: 100 });
@@ -110,7 +110,7 @@ export default function ReconciliationDetailPage() {
     <div className="space-y-6">
       <PageHeader
         title={`Run Details: ${runId}`}
-        subtitle={run?.runName || "Batch Reconciliation Results"}
+        subtitle={run?.name || run?.runName || "Batch Reconciliation Results"}
         action={
           <div className="flex items-center gap-3">
             <Button variant="outline" icon={ArrowLeft} onClick={() => navigate("/runs")}>

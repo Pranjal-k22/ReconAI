@@ -31,8 +31,10 @@ import { queueOrchestrationTask } from "../services/orchestration/orchestrationS
 import {
   classifyCase,
   getCaseClassification,
-  redactClassificationResponse
+  redactClassificationResponse,
+  computeClassificationFreshness
 } from "../services/classification/classificationService.js";
+import { SAFE_HOLD_CODES } from "../models/PaymentCase.js";
 import { createAuditEvent } from "../services/audit/auditService.js";
 import { PaymentCase } from "../models/PaymentCase.js";
 import { CustomerClaim } from "../models/CustomerClaim.js";
@@ -47,6 +49,59 @@ const router = express.Router();
 router.use(authenticate);
 router.use(requireTenantScope);
 
+const safeHoldPatchSchema = z
+  .object({
+    isSafeHold: z.boolean({ required_error: "isSafeHold must be a boolean", invalid_type_error: "isSafeHold must be a boolean" }),
+    safeHoldCode: z.enum(SAFE_HOLD_CODES).optional(),
+    safeHoldReason: z.string().trim().min(5).max(256).optional()
+  })
+  .strict();
+
+function hasGlobalAuditScope(user) {
+  return Array.isArray(user?.scopes) && user.scopes.includes("GLOBAL_AUDIT");
+}
+
+function isGlobalAdminOrController(user) {
+  return (
+    user?.role === ROLES.PAYMENT_CONTROLLER ||
+    (user?.role === ROLES.ADMIN && !user?.tenantId)
+  );
+}
+
+/**
+ * Resolves tenantId consistently for case endpoints:
+ * - Global ADMIN (tenantId === null) or PAYMENT_CONTROLLER: uses explicit filter/query/body, or resolves from PaymentCase when allowCaseLookup=true.
+ * - Tenant-scoped ADMIN / SHOP / AUDITOR without GLOBAL_AUDIT: strictly bound to req.user.tenantId.
+ */
+async function resolveEffectiveCaseTenant(req, caseId, { allowCaseLookup = false } = {}) {
+  const isGlobal =
+    isGlobalAdminOrController(req.user) ||
+    (req.user?.role === ROLES.AUDITOR && hasGlobalAuditScope(req.user));
+
+  let scopedTenantId = isGlobal
+    ? (req.tenantFilter || req.query?.tenantId || req.body?.tenantId || null)
+    : req.user?.tenantId;
+
+  if (!scopedTenantId && allowCaseLookup && isGlobal) {
+    const found = await PaymentCase.findOne({
+      caseId: String(caseId).trim(),
+      tenantId: { $ne: "unassigned_provider_quarantine" }
+    })
+      .select("tenantId")
+      .lean();
+    if (!found) {
+      throw AppError.notFound(`PaymentCase '${caseId}' not found`);
+    }
+    scopedTenantId = found.tenantId;
+  }
+
+  if (scopedTenantId && String(scopedTenantId).trim() === "unassigned_provider_quarantine") {
+    throw AppError.notFound(`PaymentCase '${caseId}' not found`);
+  }
+
+  return scopedTenantId ? String(scopedTenantId).trim() : null;
+}
+
 /**
  * GET /api/payment-cases - Lists payment cases with strict row-level tenant and customer scoping
  */
@@ -55,8 +110,8 @@ router.get("/", async (req, res, next) => {
     const { resolutionCaseStatus, isSafeHold, page = 1, limit = 50 } = req.query;
 
     const filter = {
-      page: parseInt(page, 10),
-      limit: parseInt(limit, 10)
+      page,
+      limit
     };
 
     if (resolutionCaseStatus) filter.resolutionCaseStatus = resolutionCaseStatus;
@@ -69,7 +124,7 @@ router.get("/", async (req, res, next) => {
     } else if (req.user.role === ROLES.SHOP || req.user.role === ROLES.SHOP_AI) {
       filter.tenantId = req.user.tenantId;
     } else if (req.tenantFilter) {
-      // ADMIN or AUDITOR filtering by specific tenant
+      // ADMIN or AUDITOR filtering by specific tenant (or tenant-scoped ADMIN)
       filter.tenantId = req.tenantFilter;
     }
 
@@ -87,10 +142,9 @@ router.get("/:caseId", async (req, res, next) => {
   try {
     const { caseId } = req.params;
     const isGlobal =
-      req.user.role === ROLES.ADMIN ||
-      req.user.role === ROLES.PAYMENT_CONTROLLER ||
-      (req.user.role === ROLES.AUDITOR && Array.isArray(req.user.scopes) && req.user.scopes.includes("GLOBAL_AUDIT"));
-    const scopedTenantId = isGlobal ? null : req.user.tenantId;
+      isGlobalAdminOrController(req.user) ||
+      (req.user.role === ROLES.AUDITOR && hasGlobalAuditScope(req.user));
+    const scopedTenantId = isGlobal ? (req.tenantFilter || null) : req.user.tenantId;
 
     const paymentCase = await getPaymentCaseById(caseId, scopedTenantId);
 
@@ -140,18 +194,29 @@ router.post(
 
 /**
  * PATCH /api/payment-cases/:caseId/safe-hold - Admin-only safe-hold quarantine review
+ * Strictly validated; enforces Case 22 immutability in the service layer.
  */
 router.patch("/:caseId/safe-hold", requireRoles(ROLES.ADMIN), async (req, res, next) => {
   try {
     const { caseId } = req.params;
-    const { isSafeHold, safeHoldCode, safeHoldReason } = req.body;
+    const parsed = safeHoldPatchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      throw AppError.badRequest(
+        "Invalid safe-hold update payload: " + parsed.error.issues.map((i) => i.message).join(", "),
+        parsed.error.issues
+      );
+    }
+    const { isSafeHold, safeHoldCode, safeHoldReason } = parsed.data;
+    const scopedTenantId = await resolveEffectiveCaseTenant(req, caseId, { allowCaseLookup: true });
 
     const updated = await updatePaymentCaseSafeHold({
       caseId,
+      tenantId: scopedTenantId,
       isSafeHold,
       safeHoldCode,
       safeHoldReason,
-      actorId: req.user.sub
+      actorId: req.user.sub || req.user.userId || "admin",
+      actorType: "HUMAN"
     });
 
     res.status(200).json({ success: true, data: updated });
@@ -176,17 +241,9 @@ router.post(
         throw AppError.badRequest("investigateCase requires strict empty body; caller-supplied payload is prohibited");
       }
 
-      let scopedTenantId = req.tenantFilter || req.query?.tenantId || req.user.tenantId;
+      const scopedTenantId = await resolveEffectiveCaseTenant(req, caseId, { allowCaseLookup: true });
       if (!scopedTenantId) {
-        const found = await PaymentCase.findOne({ caseId: caseId.trim() }).lean();
-        if (!found || String(found.tenantId).trim() === "unassigned_provider_quarantine") {
-          throw AppError.notFound(`PaymentCase '${caseId}' not found`);
-        }
-        scopedTenantId = found.tenantId;
-      }
-
-      if (String(scopedTenantId).trim() === "unassigned_provider_quarantine") {
-        throw AppError.notFound(`PaymentCase '${caseId}' not found in tenant '${scopedTenantId}'`);
+        throw AppError.notFound(`PaymentCase '${caseId}' not found`);
       }
 
       const caseDoc = await PaymentCase.findOne({
@@ -198,9 +255,9 @@ router.post(
         throw AppError.notFound(`PaymentCase '${caseId}' not found in tenant '${scopedTenantId}'`);
       }
 
-      const adminId = req.user.userId || req.user.id || req.user.sub || req.user.email || "admin";
+      const adminId = req.user.sub || req.user.userId || req.user.id || "admin";
 
-      // Enforce MongoDB-persisted cost guard before invoking LLM investigation
+      // Atomically reserve cost guard slot before invoking LLM investigation
       await checkInvestigationCostGuard({
         adminId,
         tenantId: scopedTenantId
@@ -210,10 +267,11 @@ router.post(
         caseId: caseId.trim(),
         tenantId: scopedTenantId,
         customerId: null,
+        actorId: adminId,
         actorRole: req.user.role
       });
 
-      // Atomically record cost usage upon successful completion
+      // Record usage if atomic reserve wasn't used (no-op when reserve already incremented)
       await recordInvestigationCostUsage({
         adminId,
         tenantId: scopedTenantId
@@ -307,10 +365,7 @@ router.post(
         );
       }
 
-      const isGlobal =
-        req.user.role === ROLES.ADMIN ||
-        req.user.role === ROLES.PAYMENT_CONTROLLER;
-      const scopedTenantId = isGlobal ? req.tenantFilter || req.user.tenantId || req.body?.tenantId : req.user.tenantId;
+      const scopedTenantId = await resolveEffectiveCaseTenant(req, caseId, { allowCaseLookup: false });
 
       if (!scopedTenantId) {
         throw AppError.badRequest("tenantId could not be determined for policy evaluation");
@@ -404,10 +459,7 @@ router.post(
         throw AppError.badRequest("Canonical :caseId path parameter is required");
       }
 
-      const isGlobal =
-        req.user.role === ROLES.ADMIN ||
-        req.user.role === ROLES.PAYMENT_CONTROLLER;
-      const scopedTenantId = req.user.tenantId || (isGlobal ? req.tenantFilter : null);
+      const scopedTenantId = await resolveEffectiveCaseTenant(req, caseId, { allowCaseLookup: false });
 
       if (!scopedTenantId) {
         throw AppError.badRequest("tenantId could not be determined for provider dispatch");
@@ -478,13 +530,15 @@ router.post(
   async (req, res, next) => {
     try {
       const { caseId, operationId } = req.params;
-      const isGlobal =
-        req.user.role === ROLES.ADMIN ||
-        req.user.role === ROLES.PAYMENT_CONTROLLER;
-      const scopedTenantId = isGlobal ? req.tenantFilter || req.user.tenantId || req.body?.tenantId : req.user.tenantId;
+      const scopedTenantId = await resolveEffectiveCaseTenant(req, caseId, { allowCaseLookup: true });
+
+      if (!scopedTenantId) {
+        throw AppError.notFound(`ProviderOperation '${operationId}' not found for case '${caseId}'`);
+      }
 
       const result = await recheckProviderOperationStatus({
         tenantId: scopedTenantId,
+        caseId: caseId.trim(),
         operationId
       });
 
@@ -585,17 +639,9 @@ router.post(
         throw AppError.badRequest("classifyCase requires strict empty body; caller-supplied evidence is prohibited");
       }
 
-      let scopedTenantId = req.tenantFilter || req.query?.tenantId || req.user.tenantId;
+      const scopedTenantId = await resolveEffectiveCaseTenant(req, caseId, { allowCaseLookup: true });
       if (!scopedTenantId) {
-        const found = await PaymentCase.findOne({ caseId: caseId.trim() }).lean();
-        if (!found || String(found.tenantId).trim() === "unassigned_provider_quarantine") {
-          throw AppError.notFound(`PaymentCase '${caseId}' not found`);
-        }
-        scopedTenantId = found.tenantId;
-      }
-
-      if (String(scopedTenantId).trim() === "unassigned_provider_quarantine") {
-        throw AppError.notFound(`PaymentCase '${caseId}' not found in tenant '${scopedTenantId}'`);
+        throw AppError.notFound(`PaymentCase '${caseId}' not found`);
       }
 
       // Tenant ownership check: tenant mismatch returns 404
@@ -616,7 +662,10 @@ router.post(
 
       res.status(200).json({
         success: true,
-        data: redactClassificationResponse(result.evidenceRecord),
+        data: {
+          ...redactClassificationResponse(result.evidenceRecord),
+          isStale: false
+        },
         isReplay: result.isReplay
       });
     } catch (err) {
@@ -712,9 +761,18 @@ router.get(
         caseId: caseId.trim()
       });
 
+      const isStale = await computeClassificationFreshness({
+        tenantId: effectiveTenantId,
+        caseId: caseId.trim(),
+        evidenceRecord: record
+      });
+
       res.status(200).json({
         success: true,
-        data: redactClassificationResponse(record)
+        data: {
+          ...redactClassificationResponse(record),
+          isStale
+        }
       });
     } catch (err) {
       next(err);
@@ -735,8 +793,10 @@ router.get(
   async (req, res, next) => {
     try {
       const { caseId } = req.params;
-      const isGlobal = (req.user?.role === ROLES.ADMIN || (req.user?.role === ROLES.AUDITOR && req.user?.isGlobalAudit));
-      const scopedTenantId = req.user?.tenantId;
+      const isGlobalAud = req.user?.role === ROLES.AUDITOR && hasGlobalAuditScope(req.user);
+      const isGlobal =
+        (req.user?.role === ROLES.ADMIN && !req.user?.tenantId) || isGlobalAud;
+      const scopedTenantId = isGlobal ? (req.tenantFilter || null) : req.user?.tenantId;
 
       if (!scopedTenantId && !isGlobal) {
         throw AppError.notFound(`PaymentCase '${caseId}' not found`);
@@ -755,10 +815,10 @@ router.get(
       }
 
       // If global auditor accesses cross-tenant, emit audit event
-      if (req.user?.role === ROLES.AUDITOR && req.user?.isGlobalAudit && scopedTenantId !== caseDoc.tenantId) {
+      if (isGlobalAud && req.user?.tenantId !== caseDoc.tenantId) {
         await createAuditEvent({
           actorType: "HUMAN",
-          actorId: req.user.userId || req.user.email || "auditor_global",
+          actorId: req.user.sub || req.user.userId || "auditor_global",
           action: "GLOBAL_AUDIT_ACCESSED",
           entityType: "PAYMENT_CASE",
           entityId: caseDoc.caseId,

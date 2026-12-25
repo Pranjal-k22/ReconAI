@@ -13,7 +13,7 @@ import {
 } from "../api/casesApi";
 import { useAuth } from "../context/AuthContext";
 import { formatPaiseToInr } from "../utils/formatMoney";
-import { RoleGuard } from "../components/common/RoleGuard";
+import { RoleGuard, WORKSPACE_ALLOWED_ROLES } from "../components/common/RoleGuard";
 import { ExpandableText } from "../components/common/ExpandableText";
 import {
   ShieldAlert,
@@ -47,7 +47,7 @@ export function CaseDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  const { user } = useAuth();
+  const { user, isAuthenticated, loading: authLoading } = useAuth();
   const isAdmin = user?.role === "ADMIN";
 
   // Controlled Admin Actions state (Stage 8b)
@@ -55,6 +55,13 @@ export function CaseDetailPage() {
   const [actionInFlight, setActionInFlight] = useState(false);
   const [actionError, setActionError] = useState(null);
   const [actionSuccess, setActionSuccess] = useState(null);
+
+  // Reset transient action UI state whenever navigating between cases
+  useEffect(() => {
+    setConfirmingAction(null);
+    setActionError(null);
+    setActionSuccess(null);
+  }, [caseId]);
 
   const handleStartClassify = () => {
     setActionError(null);
@@ -112,6 +119,10 @@ export function CaseDetailPage() {
 
   const loadCaseDetails = useCallback(async () => {
     if (!caseId) return;
+    if (authLoading || !isAuthenticated || !WORKSPACE_ALLOWED_ROLES.includes(user?.role?.toUpperCase())) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -159,7 +170,7 @@ export function CaseDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [caseId]);
+  }, [caseId, authLoading, isAuthenticated, user?.role]);
 
   useEffect(() => {
     loadCaseDetails();
@@ -512,9 +523,11 @@ export function CaseDetailPage() {
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
             <div className="p-3 bg-slate-50 rounded-lg border border-slate-100">
-              <div className="text-slate-500 font-medium">Gateway Payment Amount</div>
+              <div className="text-slate-500 font-medium">Actual / Gateway Amount</div>
               <div className="text-lg font-bold text-slate-900 mt-1">
-                {formatPaiseToInr(caseData.paymentAmountPaise || 0)}
+                {caseData.actualAmountPaise !== null && caseData.actualAmountPaise !== undefined
+                  ? formatPaiseToInr(caseData.actualAmountPaise)
+                  : "Unavailable"}
               </div>
               <div className="text-[10px] font-mono text-slate-400 mt-0.5">
                 Ref: {caseData.gatewayPaymentId || "None"}
@@ -522,9 +535,11 @@ export function CaseDetailPage() {
             </div>
 
             <div className="p-3 bg-slate-50 rounded-lg border border-slate-100">
-              <div className="text-slate-500 font-medium">Merchant Order Amount</div>
+              <div className="text-slate-500 font-medium">Expected / Order Amount</div>
               <div className="text-lg font-bold text-slate-900 mt-1">
-                {formatPaiseToInr(caseData.orderAmountPaise || 0)}
+                {caseData.expectedAmountPaise !== null && caseData.expectedAmountPaise !== undefined
+                  ? formatPaiseToInr(caseData.expectedAmountPaise)
+                  : "Unavailable"}
               </div>
               <div className="text-[10px] font-mono text-slate-400 mt-0.5">
                 Ref: {caseData.merchantOrderId || "None"}
@@ -561,13 +576,20 @@ export function CaseDetailPage() {
                   {classification.recordHash?.slice(0, 16)}...
                 </span>
                 <span
+                  data-testid="classification-freshness-badge"
                   className={`text-[10px] px-2 py-0.5 rounded-full font-bold ${
-                    classification.isStale
+                    classification.isStale === true
                       ? "bg-red-100 text-red-800 border border-red-300"
-                      : "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                      : classification.isStale === false
+                      ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                      : "bg-slate-100 text-slate-700 border border-slate-300"
                   }`}
                 >
-                  {classification.isStale ? "STALE" : "VERIFIED CURRENT"}
+                  {classification.isStale === true
+                    ? "STALE"
+                    : classification.isStale === false
+                    ? "VERIFIED CURRENT"
+                    : "FRESHNESS UNKNOWN"}
                 </span>
               </div>
             </div>
@@ -735,17 +757,16 @@ export function CaseDetailPage() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {/* Card 1: Customer Perspective */}
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-bold text-slate-900">1. Customer Perspective</h3>
-                  <span className="text-[10px] uppercase font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full border border-amber-300">
-                    Advisory only
+                  <span className="text-[10px] uppercase font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full border border-amber-300 whitespace-nowrap">
+                    ADVISORY ONLY — NOT FINANCIAL AUTHORIZATION
                   </span>
                 </div>
                 <div className="text-xs text-slate-700">
                   <ExpandableText
                     text={
                       latestInv.customerPerspective?.perspective ||
-                      latestInv.customerPerspective?.findings ||
                       "No customer perspective findings recorded."
                     }
                   />
@@ -754,17 +775,16 @@ export function CaseDetailPage() {
 
               {/* Card 2: Shop Perspective */}
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-bold text-slate-900">2. Shop Perspective</h3>
-                  <span className="text-[10px] uppercase font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full border border-amber-300">
-                    Advisory only
+                  <span className="text-[10px] uppercase font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full border border-amber-300 whitespace-nowrap">
+                    ADVISORY ONLY — NOT FINANCIAL AUTHORIZATION
                   </span>
                 </div>
                 <div className="text-xs text-slate-700">
                   <ExpandableText
                     text={
                       latestInv.shopPerspective?.perspective ||
-                      latestInv.shopPerspective?.findings ||
                       "No shop perspective findings recorded."
                     }
                   />
@@ -773,37 +793,54 @@ export function CaseDetailPage() {
 
               {/* Card 3: Forensic Investigator */}
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-bold text-slate-900">3. Forensic Investigator</h3>
-                  <span className="text-[10px] uppercase font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full border border-amber-300">
-                    Advisory only
+                  <span className="text-[10px] uppercase font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full border border-amber-300 whitespace-nowrap">
+                    ADVISORY ONLY — NOT FINANCIAL AUTHORIZATION
                   </span>
                 </div>
                 <div className="text-xs text-slate-700">
                   <ExpandableText
                     text={
-                      latestInv.investigatorFindings?.perspective ||
+                      latestInv.investigatorFindings?.reasoningSummary ||
                       latestInv.investigatorFindings?.findings ||
                       "No investigator findings recorded."
                     }
                   />
                 </div>
+                {latestInv.investigatorFindings?.conflictsAndContradictions?.length > 0 && (
+                  <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded p-2">
+                    <span className="font-semibold">Contradictions: </span>
+                    {latestInv.investigatorFindings.conflictsAndContradictions.join("; ")}
+                  </div>
+                )}
+                {latestInv.investigatorFindings?.missingEvidence?.length > 0 && (
+                  <div className="text-[11px] text-slate-600">
+                    <span className="font-semibold">Missing evidence: </span>
+                    {latestInv.investigatorFindings.missingEvidence.join(", ")}
+                  </div>
+                )}
               </div>
 
               {/* Card 4: Resolution Proposal */}
               <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <h3 className="text-xs font-bold text-slate-900">4. Resolution Proposal</h3>
-                  <span className="text-[10px] uppercase font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full border border-amber-300">
-                    Advisory only
+                  <span className="text-[10px] uppercase font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full border border-amber-300 whitespace-nowrap">
+                    ADVISORY ONLY — NOT FINANCIAL AUTHORIZATION
                   </span>
                 </div>
+                {latestInv.resolutionProposal?.suggestedNextStep && (
+                  <div className="font-mono text-[11px] font-bold text-indigo-700">
+                    {latestInv.resolutionProposal.suggestedNextStep}
+                  </div>
+                )}
                 <div className="text-xs text-slate-700">
                   <ExpandableText
                     text={
-                      latestInv.resolutionProposal?.suggestedAction ||
-                      latestInv.resolutionProposal?.proposal ||
-                      "Advisory hold recommended."
+                      latestInv.resolutionProposal?.proposalSummary ||
+                      latestInv.resolutionProposal?.proposalReasoning ||
+                      "No resolution proposal recorded."
                     }
                   />
                 </div>
@@ -932,7 +969,9 @@ export function CaseDetailPage() {
                       </span>
                     </div>
                     <span className="text-slate-400 text-[11px]">
-                      {claim.receivedAt ? new Date(claim.receivedAt).toLocaleString("en-IN") : "-"}
+                      {(claim.createdAt || claim.receivedAt)
+                        ? new Date(claim.createdAt || claim.receivedAt).toLocaleString("en-IN")
+                        : "Timestamp unavailable"}
                     </span>
                   </div>
 

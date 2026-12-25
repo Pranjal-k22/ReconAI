@@ -9,6 +9,7 @@ import { MerchantOrder } from "../../src/models/MerchantOrder.js";
 import { AuditLog } from "../../src/models/AuditLog.js";
 import { PaymentLifecycleEvent } from "../../src/models/PaymentLifecycleEvent.js";
 import { signUserToken, ROLES } from "../../src/services/auth/tokenService.js";
+import { seedAndSignTestUser } from "../helpers/testAuthHelper.js";
 import { validateTestDatabaseUri } from "../helpers/testDbGuard.js";
 import { classifyCase } from "../../src/services/classification/classificationService.js";
 import { setClassifierClock, resetClassifierClock } from "../../src/services/classification/classifierContextBuilder.js";
@@ -35,39 +36,39 @@ describe("Customer Claim Intake & Classifier Wiring (Real MongoDB)", { timeout: 
     }
     await mongoose.connect(TEST_DB_URI, { serverSelectionTimeoutMS: 5000 });
 
-    customer1Token = signUserToken({
+    customer1Token = await seedAndSignTestUser({
       userId: "usr_cust_001",
       role: ROLES.CUSTOMER,
       tenantId: TENANT_A,
       customerId: CUSTOMER_1
     });
 
-    customer2Token = signUserToken({
+    customer2Token = await seedAndSignTestUser({
       userId: "usr_cust_002",
       role: ROLES.CUSTOMER,
       tenantId: TENANT_A,
       customerId: CUSTOMER_2
     });
 
-    adminToken = signUserToken({
+    adminToken = await seedAndSignTestUser({
       userId: "usr_admin_global",
       role: ROLES.ADMIN,
       tenantId: null
     });
 
-    shopAToken = signUserToken({
+    shopAToken = await seedAndSignTestUser({
       userId: "usr_shop_a",
       role: ROLES.SHOP,
       tenantId: TENANT_A
     });
 
-    shopBToken = signUserToken({
+    shopBToken = await seedAndSignTestUser({
       userId: "usr_shop_b",
       role: ROLES.SHOP,
       tenantId: TENANT_B
     });
 
-    auditorToken = signUserToken({
+    auditorToken = await seedAndSignTestUser({
       userId: "usr_auditor_a",
       role: ROLES.AUDITOR,
       tenantId: TENANT_A
@@ -86,6 +87,7 @@ describe("Customer Claim Intake & Classifier Wiring (Real MongoDB)", { timeout: 
     resetClassifierClock();
     if (mongoose.connection.readyState === 1) {
       await mongoose.connection.collection("customerclaims").deleteMany({}).catch(() => {});
+      await mongoose.connection.collection("investigationratelimits").deleteMany({}).catch(() => {});
     }
     await PaymentCase.deleteMany({ tenantId: { $in: [TENANT_A, TENANT_B] } });
     await GatewayPayment.deleteMany({ tenantId: { $in: [TENANT_A, TENANT_B] } });
@@ -714,6 +716,10 @@ describe("Customer Claim Intake & Classifier Wiring (Real MongoDB)", { timeout: 
         { tenantId: TENANT_A, customerId: CUSTOMER_1 },
         { $set: { createdAt: twoHoursAgo } }
       );
+      await mongoose.connection.collection("investigationratelimits").deleteMany({
+        scope: "CLAIM_HOURLY",
+        tenantId: TENANT_A
+      });
 
       // Submit batch 2: claims 6..10 (all 201), then age them to 2 hours ago
       for (let i = 6; i <= 10; i++) {
@@ -732,6 +738,10 @@ describe("Customer Claim Intake & Classifier Wiring (Real MongoDB)", { timeout: 
         { tenantId: TENANT_A, customerId: CUSTOMER_1 },
         { $set: { createdAt: twoHoursAgo } }
       );
+      await mongoose.connection.collection("investigationratelimits").deleteMany({
+        scope: "CLAIM_HOURLY",
+        tenantId: TENANT_A
+      });
 
       // Submit batch 3: claims 11..15 (all 201), then age them to 2 hours ago
       for (let i = 11; i <= 15; i++) {
@@ -750,6 +760,10 @@ describe("Customer Claim Intake & Classifier Wiring (Real MongoDB)", { timeout: 
         { tenantId: TENANT_A, customerId: CUSTOMER_1 },
         { $set: { createdAt: twoHoursAgo } }
       );
+      await mongoose.connection.collection("investigationratelimits").deleteMany({
+        scope: "CLAIM_HOURLY",
+        tenantId: TENANT_A
+      });
 
       // Submit batch 4: claims 16..20 (all 201) - reaching 20 claims in the last 24h
       for (let i = 16; i <= 20; i++) {
@@ -770,6 +784,10 @@ describe("Customer Claim Intake & Classifier Wiring (Real MongoDB)", { timeout: 
         { tenantId: TENANT_A, customerId: CUSTOMER_1 },
         { $set: { createdAt: twoHoursAgo } }
       );
+      await mongoose.connection.collection("investigationratelimits").deleteMany({
+        scope: "CLAIM_HOURLY",
+        tenantId: TENANT_A
+      });
 
       // The 21st claim within 24 hours fails with daily limit 429
       const twentyFirstRes = await request(app)

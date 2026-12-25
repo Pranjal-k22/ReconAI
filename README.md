@@ -5,7 +5,7 @@
 [![Stack](https://img.shields.io/badge/Stack-React%20%7C%20Node.js%20%7C%20MongoDB%20%7C%20Gemini-indigo.svg)](#technology-stack)
 [![Status](https://img.shields.io/badge/Status-Hackathon%20Submission%20Ready-emerald.svg)](#verified-benchmark-results)
 [![Accuracy](https://img.shields.io/badge/Benchmark%20Accuracy-100%25%20(120%2F120)-blue.svg)](#verified-benchmark-results)
-[![Tests](https://img.shields.io/badge/Tests-977%20Passing-brightgreen.svg)](#test-suite--verification)
+[![Tests](https://img.shields.io/badge/Tests-1058%20Passing-brightgreen.svg)](#test-suite--verification)
 
 ---
 
@@ -212,12 +212,12 @@ Open browser at `http://localhost:5173`.
 
 ## Test Suite & Verification
 
-Run server unit tests (789 tests across 79 files):
+Run server unit tests (806 tests across 81 files; includes 120-scenario benchmark):
 ```bash
 npm test --prefix server
 ```
 
-Run server integration tests against real MongoDB (164 tests across 15 files):
+Run server integration tests against real MongoDB (203 tests across 19 files):
 ```bash
 npm run test:integration --prefix server
 ```
@@ -232,7 +232,7 @@ Run production monitoring & provider isolation smoke test (7 gates):
 node server/scripts/monitoringSmokeTest.js
 ```
 
-Run client unit & workspace invariant tests (26 tests across 5 files):
+Run client unit & workspace invariant tests (49 tests across 7 files):
 ```bash
 npm test --prefix client
 ```
@@ -286,7 +286,7 @@ npm run build --prefix client
 The operator workspace (`client`) provides a read-only investigation environment for human controllers and auditors across payment lifecycle cases:
 
 - **Controlled Operator Actions & Financial Invariants**: The client workspace contains zero dispatch, release, edit, or refund controls anywhere in the UI. For authenticated `ADMIN` users, exactly two controlled actions are provided: deterministic re-classification (`POST /api/payment-cases/:caseId/classify`) and advisory investigation (`POST /api/payment-cases/:caseId/investigate`), both requiring strict empty bodies `{}` and modal confirmation. Non-admin roles (`SHOP`, `AUDITOR`, `CUSTOMER`) have zero access to these buttons (DOM-omitted and HTTP 403 enforced).
-- **Persistent AI Investigation Cost Guard**: Multi-agent investigation invocations are rate-limited via `investigationCostGuard.js` backed by MongoDB collection `investigationratelimits`. Configurable via env vars: `AI_INVESTIGATION_HOURLY_ADMIN_LIMIT` (default 20), `AI_INVESTIGATION_HOURLY_TENANT_LIMIT` (default 50), `AI_INVESTIGATION_DAILY_ADMIN_LIMIT` (default 100), `AI_INVESTIGATION_DAILY_TENANT_LIMIT` (default 250). Exceeding quota returns HTTP 429.
+- **Persistent AI Investigation Cost Guard**: Multi-agent investigation invocations are rate-limited via `investigationCostGuard.js` backed by MongoDB collection `investigationratelimits`. Configurable via env vars: `INVESTIGATION_LIMIT_ADMIN_HOURLY` (default 10), `INVESTIGATION_LIMIT_TENANT_HOURLY` (default 30), `INVESTIGATION_LIMIT_ADMIN_DAILY` (default 50), `INVESTIGATION_LIMIT_TENANT_DAILY` (default 150). Exceeding quota returns HTTP 429; setting a limit to `0` disables investigations.
 - **Token-Only Tenant Scoping**: The workspace strictly forbids `x-tenant-id` headers and reads zero tenant parameters from `localStorage` or URL query strings. All tenant scoping originates exclusively from the authenticated JWT token verified on the server.
 - **Token Storage & XSS Security Consequence**: The JWT authentication token is persisted in browser `localStorage` under the key `reconai_token` (`client/src/context/AuthContext.jsx:31,43`). **Security Consequence**: Storing bearer authentication tokens in `localStorage` exposes them to any script running in the browser context; any Cross-Site Scripting (XSS) vulnerability would allow an attacker to read the token and impersonate the operator. For production deployment, session tokens must migrate to `httpOnly`, `Secure`, `SameSite=Strict` cookies.
 - **Zero Tenant Selector**: Platform `ADMIN` users operate system-wide; no tenant selector UI exists in this stage to guarantee zero accidental cross-tenant mutation.

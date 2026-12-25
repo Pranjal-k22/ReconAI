@@ -1,4 +1,6 @@
 import { Router } from "express";
+import { requireRoles } from "../middleware/authMiddleware.js";
+import { ROLES } from "../services/auth/tokenService.js";
 import {
   createRun,
   listRuns,
@@ -10,7 +12,7 @@ import {
 
 const router = Router();
 
-router.post("/runs", createRun);
+router.post("/runs", requireRoles(ROLES.ADMIN), createRun);
 router.get("/runs", listRuns);
 router.get("/runs/:runId", getRun);
 router.get("/runs/:runId/results", getRunResults);

@@ -41,9 +41,9 @@ const envSchema = z
         if (typeof val === "string") {
           return val.toLowerCase() === "true" || val === "1";
         }
-        return true;
+        return false;
       })
-      .default(true),
+      .default(false),
     JWT_SECRET: z.string().min(16).default("reconai-dev-jwt-secret-key-32chars-min!"),
     JWT_EXPIRES_IN: z.string().default("1h"),
     JWT_ISSUER: z.string().default("reconai-auth-service"),
