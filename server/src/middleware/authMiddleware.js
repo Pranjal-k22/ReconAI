@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import { verifyToken, isTokenRevoked, ROLES, IDENTITY_TYPES } from "../services/auth/tokenService.js";
 import { getAccountAuthorizationState } from "../services/auth/accountService.js";
 import { getServiceAuthorizationState } from "../services/auth/serviceRegistry.js";
@@ -73,7 +74,10 @@ export async function authenticate(req, res, next) {
         verified.tenantId = accountState.tenantId;
         verified.customerId = accountState.customerId;
         verified.scopes = accountState.scopes;
-      } else if (process.env.NODE_ENV === "production") {
+      } else if (
+        process.env.NODE_ENV !== "test" ||
+        (mongoose.connection && mongoose.connection.readyState === 1)
+      ) {
         return next(AppError.unauthorized("Account does not exist"));
       }
     }
@@ -96,7 +100,7 @@ export async function authenticate(req, res, next) {
     createAuditEvent({
       actorType: "SYSTEM",
       actorId: "security-guard",
-      action: "CONTROLLER_SAFETY_GATE_EVALUATED",
+      action: "AUTH_LOGIN_FAILED",
       entityType: "AuthPrincipal",
       entityId: "unknown",
       metadata: {
@@ -176,9 +180,38 @@ export function requireTenantScope(req, res, next) {
     return next(AppError.unauthorized("Authentication required"));
   }
 
-  // Admins and Payment Controllers have system-wide scope
-  if (req.user.role === ROLES.ADMIN || req.user.role === ROLES.PAYMENT_CONTROLLER) {
-    req.tenantFilter = req.query.tenantId || req.body.tenantId || null;
+  const requestedTenantId = req.query?.tenantId || req.body?.tenantId || null;
+
+  // Payment Controllers have system-wide scope
+  if (req.user.role === ROLES.PAYMENT_CONTROLLER) {
+    req.tenantFilter = requestedTenantId;
+    return next();
+  }
+
+  // ADMIN scope: global only when tenantId is explicitly null; tenant-scoped admins stay bound to their tenant
+  if (req.user.role === ROLES.ADMIN) {
+    if (!req.user.tenantId) {
+      req.tenantFilter = requestedTenantId;
+      return next();
+    }
+    const attemptedTenantId = req.params?.tenantId || req.query?.tenantId || req.body?.tenantId;
+    if (attemptedTenantId && String(attemptedTenantId).trim() !== req.user.tenantId) {
+      createAuditEvent({
+        actorType: req.user.identityType || "HUMAN",
+        actorId: req.user.sub,
+        action: "ACCESS_DENIED_ALERT",
+        tenantId: req.user.tenantId,
+        entityType: "TenantResource",
+        entityId: String(attemptedTenantId).trim(),
+        metadata: {
+          userTenant: req.user.tenantId,
+          attemptedTenantId: String(attemptedTenantId).trim(),
+          reason: "TENANT_ADMIN_CROSS_TENANT_ACCESS_DENIED"
+        }
+      }).catch(() => {});
+      return next(AppError.forbidden("Access denied: cross-tenant access prohibited for tenant-scoped admin"));
+    }
+    req.tenantFilter = req.user.tenantId;
     return next();
   }
 
@@ -191,8 +224,9 @@ export function requireTenantScope(req, res, next) {
         actorType: req.user.identityType || "HUMAN",
         actorId: req.user.sub,
         action: "GLOBAL_AUDIT_ACCESSED",
+        tenantId: requestedTenantId || null,
         entityType: "TenantResource",
-        entityId: req.query.tenantId || req.body.tenantId || "GLOBAL",
+        entityId: requestedTenantId || "GLOBAL",
         metadata: {
           path: req.path,
           method: req.method,
@@ -200,7 +234,7 @@ export function requireTenantScope(req, res, next) {
         }
       }).catch(() => {});
 
-      req.tenantFilter = req.query.tenantId || req.body.tenantId || null;
+      req.tenantFilter = requestedTenantId;
       return next();
     }
 
@@ -209,17 +243,18 @@ export function requireTenantScope(req, res, next) {
       return next(AppError.forbidden("Access denied: no tenant context bound to auditor identity"));
     }
 
-    const attemptedTenantId = req.params.tenantId || req.query.tenantId || req.body.tenantId;
-    if (attemptedTenantId && attemptedTenantId.trim() !== req.user.tenantId) {
+    const attemptedTenantId = req.params?.tenantId || req.query?.tenantId || req.body?.tenantId;
+    if (attemptedTenantId && String(attemptedTenantId).trim() !== req.user.tenantId) {
       createAuditEvent({
         actorType: req.user.identityType || "HUMAN",
         actorId: req.user.sub,
         action: "ACCESS_DENIED_ALERT",
+        tenantId: req.user.tenantId,
         entityType: "TenantResource",
-        entityId: attemptedTenantId,
+        entityId: String(attemptedTenantId).trim(),
         metadata: {
           userTenant: req.user.tenantId,
-          attemptedTenantId,
+          attemptedTenantId: String(attemptedTenantId).trim(),
           reason: "AUDITOR_CROSS_TENANT_ACCESS_DENIED"
         }
       }).catch(() => {});
@@ -231,14 +266,22 @@ export function requireTenantScope(req, res, next) {
     return next();
   }
 
-  // For SHOP and SHOP_AI: must have assigned tenantId
+  // For SHOP, SHOP_AI, CUSTOMER, CUSTOMER_AI: must have assigned tenantId
   if (!req.user.tenantId) {
     return next(AppError.forbidden("Access denied: no tenant context bound to user identity"));
   }
 
+  // For CUSTOMER and CUSTOMER_AI: must also have assigned customerId
+  if (
+    (req.user.role === ROLES.CUSTOMER || req.user.role === ROLES.CUSTOMER_AI) &&
+    !req.user.customerId
+  ) {
+    return next(AppError.forbidden("Access denied: no customer context bound to identity"));
+  }
+
   // Check if caller attempted to inject a different tenantId in query or body
-  const attemptedTenantId = req.params.tenantId || req.query.tenantId || req.body.tenantId;
-  if (attemptedTenantId && attemptedTenantId.trim() !== req.user.tenantId) {
+  const attemptedTenantId = req.params?.tenantId || req.query?.tenantId || req.body?.tenantId;
+  if (attemptedTenantId && String(attemptedTenantId).trim() !== req.user.tenantId) {
     logger.warn(
       {
         userId: req.user.sub,
@@ -252,11 +295,12 @@ export function requireTenantScope(req, res, next) {
       actorType: req.user.identityType || "HUMAN",
       actorId: req.user.sub,
       action: "ACCESS_DENIED_ALERT",
+      tenantId: req.user.tenantId,
       entityType: "TenantResource",
-      entityId: attemptedTenantId,
+      entityId: String(attemptedTenantId).trim(),
       metadata: {
         userTenant: req.user.tenantId,
-        attemptedTenantId,
+        attemptedTenantId: String(attemptedTenantId).trim(),
         reason: "CROSS_TENANT_ID_MISMATCH"
       }
     }).catch(() => {});

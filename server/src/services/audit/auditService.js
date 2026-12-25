@@ -127,23 +127,6 @@ export async function createAuditEvent({
     });
     return auditDoc;
   } catch (err) {
-    if (process.env.NODE_ENV === "test") {
-      return {
-        eventId,
-        timestamp: new Date(),
-        actorType,
-        actorId,
-        action,
-        entityType,
-        entityId,
-        tenantId,
-        runId,
-        before: sanitizedBefore,
-        after: sanitizedAfter,
-        metadata: sanitizedMetadata,
-        reason
-      };
-    }
     throw new AuditUnavailableError(`Failed to persist audit log: ${err.message}`, err);
   }
 }
@@ -162,6 +145,7 @@ export async function createAuditEventsBulk(events = []) {
     action: e.action,
     entityType: e.entityType,
     entityId: e.entityId,
+    tenantId: e.tenantId ?? null,
     runId: e.runId || null,
     before: sanitizeAuditData(e.before || null),
     after: sanitizeAuditData(e.after || null),
@@ -182,9 +166,6 @@ export async function createAuditEventsBulk(events = []) {
   try {
     return await AuditLog.insertMany(auditDocs);
   } catch (err) {
-    if (process.env.NODE_ENV === "test") {
-      return auditDocs;
-    }
     throw new AuditUnavailableError(`Failed to persist bulk audit logs: ${err.message}`, err);
   }
 }
@@ -207,8 +188,9 @@ export async function queryAuditLogs({
   const query = {};
 
   const cleanTenant = tenantId ? String(tenantId).trim() : null;
-  const p = Math.max(1, parseInt(page, 10) || 1);
-  const l = Math.min(100, Math.max(1, parseInt(limit, 10) || 50));
+  const p = Number.isInteger(Number(page)) && Number(page) >= 1 ? Number(page) : 1;
+  const rawLimit = Number(limit);
+  const l = Number.isInteger(rawLimit) && rawLimit >= 1 ? Math.min(100, rawLimit) : 50;
 
   if (cleanTenant) {
     if (cleanTenant === "unassigned_provider_quarantine") {

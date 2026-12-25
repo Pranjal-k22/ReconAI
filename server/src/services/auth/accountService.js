@@ -144,14 +144,14 @@ export async function getAccountAuthorizationState(userId) {
         authVersion: account.authVersion || 1
       };
     } catch (err) {
-      if (process.env.NODE_ENV === "production") {
+      if (process.env.NODE_ENV !== "test") {
         throw AppError.internal("Authorization datastore error: failing closed", 503);
       }
     }
   }
 
-  // Fail closed in production if datastore is unavailable
-  if (process.env.NODE_ENV === "production") {
+  // Fail closed outside isolated unit tests if datastore is unavailable
+  if (process.env.NODE_ENV !== "test") {
     throw AppError.internal("Authorization datastore unavailable: failing closed", 503);
   }
 
@@ -278,7 +278,7 @@ export async function initDefaultAccounts() {
       email: "admin@reconai.com",
       password: "AdminPassword123!",
       role: "ADMIN",
-      tenantId: "tenant_default",
+      tenantId: null,
       scopes: ["GLOBAL_AUDIT", "FULL_ACCESS"]
     },
     {

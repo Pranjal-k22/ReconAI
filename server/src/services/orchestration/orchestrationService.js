@@ -514,7 +514,7 @@ export async function transitionTaskState(
     Object.assign(task, extraFields);
 
     await createAuditEvent({
-      actorType: "WORKER",
+      actorType: "SYSTEM",
       actorId: effectiveWorkerId || "orchestrator",
       action: "ORCHESTRATION_TASK_TRANSITIONED",
       tenantId: task.tenantId || updated.tenantId,
@@ -553,7 +553,7 @@ export async function transitionTaskState(
   Object.assign(task, extraFields);
 
   await createAuditEvent({
-    actorType: "WORKER",
+    actorType: "SYSTEM",
     actorId: effectiveWorkerId || "orchestrator",
     action: "ORCHESTRATION_TASK_TRANSITIONED",
     tenantId: task.tenantId || null,

@@ -106,6 +106,7 @@ app.use(
   "/api/audit",
   authenticate,
   requireRoles(ROLES.ADMIN, ROLES.AUDITOR),
+  requireTenantScope,
   auditRoutes
 );
 app.use(

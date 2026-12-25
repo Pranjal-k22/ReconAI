@@ -1,4 +1,5 @@
 import express from "express";
+import { z } from "zod";
 import { authenticate, requireRoles, requireTenantScope } from "../middleware/authMiddleware.js";
 import { ROLES } from "../services/auth/tokenService.js";
 import {
@@ -8,8 +9,16 @@ import {
   setOrchestratorKillSwitch
 } from "../services/orchestration/orchestratorGate.js";
 import { createAuditEvent } from "../services/audit/auditService.js";
+import { AppError } from "../utils/AppError.js";
 
 const router = express.Router();
+
+const killSwitchBodySchema = z
+  .object({
+    active: z.boolean({ required_error: "active must be a JSON boolean", invalid_type_error: "active must be a JSON boolean" }),
+    reason: z.string().trim().max(500).optional()
+  })
+  .strict();
 
 router.use(authenticate);
 
@@ -49,25 +58,34 @@ router.post(
   requireRoles(ROLES.ADMIN),
   async (req, res, next) => {
     try {
-      const { active, reason } = req.body;
-      const killSwitchEngaged = Boolean(active);
-      await setOrchestratorKillSwitch(killSwitchEngaged, {
-        updatedBy: req.user.userId || req.user.email || "admin",
-        reason
-      });
+      const parsed = killSwitchBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        throw AppError.badRequest(
+          parsed.error.errors[0]?.message || "Invalid kill-switch payload: 'active' must be a strict boolean",
+          parsed.error.errors
+        );
+      }
+      const { active: killSwitchEngaged, reason } = parsed.data;
+      const actorId = req.user.sub || req.user.userId || "admin";
 
       await createAuditEvent({
-        actorType: "ADMIN",
-        actorId: req.user.userId || req.user.email || "admin",
+        actorType: "HUMAN",
+        actorId,
         action: killSwitchEngaged ? "ORCHESTRATOR_KILL_SWITCH_ENGAGED" : "ORCHESTRATOR_KILL_SWITCH_DISENGAGED",
-        tenantId: req.user.tenantId || "SYSTEM",
+        tenantId: req.user.tenantId || null,
         entityType: "OrchestratorGate",
         entityId: "kill-switch",
+        reason: reason || null,
         metadata: {
           engaged: killSwitchEngaged,
           timestamp: new Date().toISOString()
         }
-      }).catch(() => {});
+      });
+
+      await setOrchestratorKillSwitch(killSwitchEngaged, {
+        updatedBy: actorId,
+        reason
+      });
 
       res.status(200).json({
         success: true,
