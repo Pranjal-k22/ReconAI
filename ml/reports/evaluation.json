@@ -1,0 +1,65 @@
+{
+  "modelVersion": "isolation_forest_v1",
+  "datasetPath": "ml\\datasets\\v1.0.0\\ml_features.csv",
+  "datasetLabel": "SYNTHETIC_DEVELOPMENT_ONLY",
+  "trainedAtUtc": "2026-12-25T17:43:05.972053+00:00",
+  "inputRecords": 466,
+  "usableRecords": 466,
+  "rejectedRecords": 0,
+  "features": [
+    "amount_paise",
+    "fee_paise",
+    "tax_paise",
+    "fee_pct",
+    "refund_ratio",
+    "settlement_delay_hours",
+    "hour_utc",
+    "day_of_week_utc"
+  ],
+  "contamination": 0.12,
+  "randomSeed": 42,
+  "splitWindows": {
+    "train": {
+      "count": 326,
+      "start": "2026-10-01 03:37:00+00:00",
+      "end": "2026-11-11 17:30:00+00:00"
+    },
+    "validation": {
+      "count": 70,
+      "start": "2026-11-12 09:28:00+00:00",
+      "end": "2026-11-20 22:43:00+00:00"
+    },
+    "test": {
+      "count": 70,
+      "start": "2026-11-21 11:56:00+00:00",
+      "end": "2026-11-29 20:10:00+00:00"
+    }
+  },
+  "scoreDistributionTest": {
+    "min": 0.0038,
+    "median": 0.0981,
+    "p90": 0.2239,
+    "max": 0.9299
+  },
+  "flaggedPctTest": 8.57,
+  "riskCategoryCountsTest": {
+    "LOW": 64,
+    "MEDIUM": 4,
+    "HIGH": 2
+  },
+  "advisoryOnly": true,
+  "productionReady": false,
+  "syntheticLabelEvaluation": {
+    "note": "Evaluated ONLY against synthetic generator labels. Does NOT establish real-world production precision/recall.",
+    "precision": 0.6667,
+    "recall": 0.4,
+    "f1Score": 0.5,
+    "falsePositiveRate": 0.0333,
+    "confusionMatrix": {
+      "tn": 58,
+      "fp": 2,
+      "fn": 6,
+      "tp": 4
+    }
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "datasetVersion": "v1.0.0",
+  "synthetic": true,
+  "generatedAtUtc": "2026-12-25T17:42:59.208Z",
+  "seed": "RECONAI_ANALYTICS_2026",
+  "recordCounts": {
+    "merchantOrders": 480,
+    "gatewayPayments": 466,
+    "settlements": 425,
+    "mlFeatureRows": 466
+  },
+  "missingValuesPct": {
+    "ordersCreatedAt": 0,
+    "paymentsMethod": 0,
+    "settlementUtr": 0
+  },
+  "duplicatePct": {
+    "merchantOrders": 0,
+    "gatewayPayments": 0,
+    "settlements": 0
+  },
+  "invalidRecordCount": 0,
+  "unsupportedCurrencyCount": 0,
+  "amountDistributionPaise": {
+    "min": 21300,
+    "median": 255500,
+    "p95": 479900,
+    "max": 9925400
+  },
+  "scenarioDistribution": {
+    "MATCHED": 336,
+    "CASE_22_LATE_CAPTURE_CANCELLED_ORDER": 21,
+    "SETTLEMENT_DELAY": 16,
+    "MISSING_PAYMENT": 14,
+    "HIGH_AMOUNT_OUTLIER": 8,
+    "FAILED_PAYMENT": 11,
+    "AMOUNT_MISMATCH": 22,
+    "MISSING_SETTLEMENT": 20,
+    "FEE_TAX_MISMATCH": 22,
+    "REFUNDED": 10
+  },
+  "warnings": [
+    "SYNTHETIC_DATASET: Generated deterministically for testing, analytics demos, and offline ML experiments only."
+  ]
+}

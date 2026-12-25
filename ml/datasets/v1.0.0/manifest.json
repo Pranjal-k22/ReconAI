@@ -1,0 +1,17 @@
+{
+  "datasetVersion": "v1.0.0",
+  "schemaVersion": "1.0",
+  "seed": "RECONAI_ANALYTICS_2026",
+  "synthetic": true,
+  "generatedAtUtc": "2026-12-25T17:42:59.208Z",
+  "files": {
+    "merchantOrders": "merchant_orders.csv",
+    "gatewayPayments": "gateway_payments.csv",
+    "settlements": "settlements.csv",
+    "mlFeatures": "ml_features.csv",
+    "qualityReport": "data-quality-report.json"
+  },
+  "sha256": {
+    "mlFeatures": "9ab0c70d2a0061ff67f091ae50db901d65ed6ce06688968d955d2c6c4d8b34ee"
+  }
+}
