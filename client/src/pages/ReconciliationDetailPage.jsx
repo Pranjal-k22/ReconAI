@@ -11,6 +11,7 @@ import { ClassificationBadge, StatusBadge } from "../components/common/Badge";
 import { LoadingState } from "../components/common/LoadingState";
 import { ErrorState } from "../components/common/ErrorState";
 import { Pagination } from "../components/common/Pagination";
+import { useAuth } from "../context/AuthContext";
 import { formatINRFromPaise, formatPercent } from "../utils/money";
 import { formatDate, formatDuration } from "../utils/date";
 
@@ -18,6 +19,7 @@ export default function ReconciliationDetailPage() {
   const { runId } = useParams();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { isAuthenticated, loading: authLoading } = useAuth();
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -37,6 +39,11 @@ export default function ReconciliationDetailPage() {
   const currentPage = parseInt(searchParams.get("page") || "1", 10);
 
   const fetchRunDetail = useCallback(async () => {
+    if (!isAuthenticated) {
+      setLoading(false);
+      setError("Authentication required. Missing token.");
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -74,11 +81,12 @@ export default function ReconciliationDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [runId, currentPage, classificationFilter, requiresReviewFilter, resolutionStatusFilter]);
+  }, [runId, currentPage, classificationFilter, requiresReviewFilter, resolutionStatusFilter, isAuthenticated]);
 
   useEffect(() => {
+    if (authLoading) return;
     fetchRunDetail();
-  }, [fetchRunDetail]);
+  }, [authLoading, fetchRunDetail]);
 
   const updateFilter = (key, value) => {
     const next = new URLSearchParams(searchParams);

@@ -9,17 +9,31 @@ import {
   Upload,
   CreditCard,
   BarChart3,
-  ShieldCheck
+  ShieldCheck,
+  TrendingUp,
+  ArrowLeftRight,
+  Landmark,
+  ReceiptIndianRupee,
+  BrainCircuit,
+  FileDown,
+  Sparkles
 } from "lucide-react";
 
 export const navItems = [
   { name: "Dashboard", path: "/", icon: LayoutDashboard },
+  { name: "Analytics Overview", path: "/analytics", icon: TrendingUp },
+  { name: "Transactions", path: "/transactions", icon: ArrowLeftRight },
   { name: "Payment Cases", path: "/cases", icon: ShieldCheck },
   { name: "AI Finance Controller", path: "/finance-controller", icon: Bot },
   { name: "Reconciliation Runs", path: "/runs", icon: GitCompareArrows },
   { name: "Exceptions", path: "/exceptions", icon: TriangleAlert },
-  { name: "Audit Trail", path: "/audit", icon: ScrollText },
+  { name: "Settlements", path: "/settlements", icon: Landmark },
+  { name: "Fees & Taxes", path: "/fees", icon: ReceiptIndianRupee },
+  { name: "AI Insights", path: "/ai-insights", icon: Sparkles },
+  { name: "ML Anomalies", path: "/ml-anomalies", icon: BrainCircuit },
   { name: "Data Import", path: "/import", icon: Upload },
+  { name: "Reports & Exports", path: "/reports", icon: FileDown },
+  { name: "Audit Trail", path: "/audit", icon: ScrollText },
   { name: "Razorpay Sync", path: "/razorpay", icon: CreditCard },
   { name: "Evaluation", path: "/evaluation", icon: BarChart3 }
 ];

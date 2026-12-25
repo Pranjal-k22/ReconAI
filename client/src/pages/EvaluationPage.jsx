@@ -8,10 +8,12 @@ import { Button } from "../components/common/Button";
 import { ClassificationBadge } from "../components/common/Badge";
 import { LoadingState } from "../components/common/LoadingState";
 import { ErrorState } from "../components/common/ErrorState";
+import { useAuth } from "../context/AuthContext";
 import { formatPercent } from "../utils/money";
 import { formatEnumLabel } from "../utils/enum";
 
 export default function EvaluationPage() {
+  const { isAuthenticated, loading: authLoading } = useAuth();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -19,6 +21,11 @@ export default function EvaluationPage() {
   const [runId, setRunId] = useState(null);
 
   const fetchEvaluationData = useCallback(async () => {
+    if (!isAuthenticated) {
+      setLoading(false);
+      setError("Authentication required. Missing token.");
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -39,11 +46,12 @@ export default function EvaluationPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isAuthenticated]);
 
   useEffect(() => {
+    if (authLoading) return;
     fetchEvaluationData();
-  }, [fetchEvaluationData]);
+  }, [authLoading, fetchEvaluationData]);
 
   if (loading) {
     return <LoadingState message="Calculating benchmark accuracy against GroundTruth..." />;

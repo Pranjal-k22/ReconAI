@@ -23,6 +23,10 @@ import webhookRoutes from "./routes/webhookRoutes.js";
 import orchestrationRoutes from "./routes/orchestrationRoutes.js";
 import policyConfigRoutes from "./routes/policyConfigRoutes.js";
 import claimRoutes from "./routes/claimRoutes.js";
+import importRoutes from "./routes/importRoutes.js";
+import exportRoutes from "./routes/exportRoutes.js";
+import analyticsRoutes from "./routes/analyticsRoutes.js";
+import mlRoutes from "./routes/mlRoutes.js";
 
 const env = getEnv();
 const app = express();
@@ -152,6 +156,10 @@ app.use(
   financeRoutes
 );
 app.use("/api/orchestration", orchestrationRoutes);
+app.use("/api/imports", importRoutes);
+app.use("/api/exports", exportRoutes);
+app.use("/api/analytics", analyticsRoutes);
+app.use("/api/ml", mlRoutes);
 
 // 404 Handler for unmatched routes
 app.use(notFoundHandler);

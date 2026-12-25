@@ -9,9 +9,11 @@ import { Badge } from "../components/common/Badge";
 import { LoadingState } from "../components/common/LoadingState";
 import { DEFAULT_ACTOR_ID } from "../constants/app";
 import { useToast } from "../components/common/ToastContext";
+import { useAuth } from "../context/AuthContext";
 
 export default function RazorpaySyncPage() {
   const { addToast } = useToast();
+  const { isAuthenticated, loading: authLoading } = useAuth();
 
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState(null);
@@ -29,6 +31,10 @@ export default function RazorpaySyncPage() {
   const [settlementSummary, setSettlementSummary] = useState(null);
 
   const fetchStatus = useCallback(async () => {
+    if (!isAuthenticated) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const data = await getIntegrationStatus();
@@ -38,11 +44,12 @@ export default function RazorpaySyncPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isAuthenticated]);
 
   useEffect(() => {
+    if (authLoading) return;
     fetchStatus();
-  }, [fetchStatus]);
+  }, [authLoading, fetchStatus]);
 
   const isConfigured = status?.razorpay?.configured ?? false;
 

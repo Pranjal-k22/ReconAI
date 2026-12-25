@@ -24,10 +24,13 @@ function generateRunId() {
  */
 export function groupScenarioRecords(order, allPayments = [], allSettlements = []) {
   const orderId = order.merchantOrderId;
-  const scenarioIndexStr = orderId.replace("ORD-", "");
+  const useSyntheticIndex = orderId.startsWith("ORD-");
+  const scenarioIndexStr = useSyntheticIndex ? orderId.replace("ORD-", "") : null;
 
   const associatedPayments = allPayments.filter(
-    (p) => p.merchantOrderId === orderId || (p.gatewayPaymentId && p.gatewayPaymentId.includes(scenarioIndexStr))
+    (p) =>
+      p.merchantOrderId === orderId ||
+      (useSyntheticIndex && p.gatewayPaymentId && p.gatewayPaymentId.includes(scenarioIndexStr))
   );
 
   const associatedPayIds = new Set(associatedPayments.map((p) => p.gatewayPaymentId));
@@ -36,7 +39,7 @@ export function groupScenarioRecords(order, allPayments = [], allSettlements = [
     (s) =>
       (s.merchantOrderId && s.merchantOrderId === orderId) ||
       (s.entityId && associatedPayIds.has(s.entityId)) ||
-      (s.settlementRecordId && s.settlementRecordId.includes(scenarioIndexStr))
+      (useSyntheticIndex && s.settlementRecordId && s.settlementRecordId.includes(scenarioIndexStr))
   );
 
   return {
@@ -53,12 +56,26 @@ export async function runReconciliationBatch({
   name = "Reconciliation Run",
   sourceMode = "SYNTHETIC",
   importBatchId = "BATCH-DEMO-V1",
+  batchIds = null,
   datasetVersion = "RECONAI_DEMO_V1",
   tenantId = null,
   actorId = "system-orchestrator"
 } = {}) {
-  if (sourceMode !== "SYNTHETIC") {
-    throw AppError.badRequest(`Source mode '${sourceMode}' is not supported yet. Only 'SYNTHETIC' mode is implemented.`);
+  if (!["SYNTHETIC", "CSV", "MIXED"].includes(sourceMode)) {
+    throw AppError.badRequest(
+      `Source mode '${sourceMode}' is not supported. Allowed: SYNTHETIC, CSV, MIXED.`
+    );
+  }
+
+  const effectiveBatchIds =
+    Array.isArray(batchIds) && batchIds.length > 0
+      ? [...new Set(batchIds.map((b) => String(b).trim()).filter(Boolean))]
+      : importBatchId
+      ? [String(importBatchId).trim()]
+      : [];
+
+  if ((sourceMode === "CSV" || sourceMode === "MIXED") && !tenantId) {
+    throw AppError.badRequest("tenantId is required for CSV/MIXED reconciliation runs");
   }
 
   const runId = generateRunId();
@@ -73,7 +90,8 @@ export async function runReconciliationBatch({
     startedAt: new Date(),
     configuration: {
       datasetVersion,
-      importBatchId,
+      importBatchId: effectiveBatchIds[0] || importBatchId,
+      batchIds: effectiveBatchIds,
       engineVersion: "RECON_ENGINE_V1"
     }
   });
@@ -87,7 +105,7 @@ export async function runReconciliationBatch({
     entityType: "ReconciliationRun",
     entityId: runId,
     runId,
-    metadata: { name, sourceMode, importBatchId, datasetVersion }
+    metadata: { name, sourceMode, importBatchId: effectiveBatchIds[0] || importBatchId, batchIds: effectiveBatchIds, datasetVersion }
   });
 
   // 3. Mark RUNNING
@@ -97,14 +115,25 @@ export async function runReconciliationBatch({
   const startTime = performance.now();
 
   try {
-    // 4. Load synthetic input records from DB
-    const query = importBatchId ? { importBatchId } : {};
+    // 4. Load input records strictly scoped by batch (and tenant for CSV/MIXED or scoped runs)
+    const query = {};
+    if (effectiveBatchIds.length === 1) {
+      query.importBatchId = effectiveBatchIds[0];
+    } else if (effectiveBatchIds.length > 1) {
+      query.importBatchId = { $in: effectiveBatchIds };
+    }
+    if (sourceMode === "CSV" || sourceMode === "MIXED" || tenantId) {
+      query.tenantId = tenantId;
+    }
+
     const merchantOrders = await MerchantOrder.find(query).lean();
     const gatewayPayments = await GatewayPayment.find(query).lean();
     const settlementRecords = await SettlementRecord.find(query).lean();
 
     if (merchantOrders.length === 0) {
-      throw AppError.notFound(`No MerchantOrder records found for importBatchId '${importBatchId}'`);
+      throw AppError.notFound(
+        `No MerchantOrder records found for batch(es) '${effectiveBatchIds.join(", ") || importBatchId}'`
+      );
     }
 
     const resultDocs = [];
@@ -121,6 +150,7 @@ export async function runReconciliationBatch({
 
       resultDocs.push({
         resultId: `RES-${runId.replace("RUN-", "")}-${order.merchantOrderId}`,
+        tenantId: order.tenantId || tenantId || null,
         runId,
         merchantOrderId: order.merchantOrderId,
         gatewayPaymentIds: engineResult.gatewayPaymentIds || [],

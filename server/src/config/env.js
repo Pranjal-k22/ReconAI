@@ -79,7 +79,26 @@ const envSchema = z
     ORCHESTRATOR_INTERVAL_MS: z.coerce.number().int().positive().default(30000),
     ORCHESTRATOR_LEASE_DURATION_MS: z.coerce.number().int().positive().default(30000),
     ORCHESTRATOR_MAX_CONCURRENT_TASKS: z.coerce.number().int().positive().default(5),
-    ORCHESTRATOR_MAX_ATTEMPTS: z.coerce.number().int().positive().default(4)
+    ORCHESTRATOR_MAX_ATTEMPTS: z.coerce.number().int().positive().default(4),
+    CSV_MAX_FILE_SIZE_BYTES: z.coerce.number().int().positive().max(52428800).default(10485760),
+    CSV_MAX_ROWS: z.coerce.number().int().positive().max(250000).default(50000),
+    CSV_MAX_RECORD_SIZE_BYTES: z.coerce.number().int().positive().max(262144).default(65536),
+    CSV_MAX_PREVIEW_ROWS: z.coerce.number().int().positive().max(500).default(100),
+    CSV_MAX_CONCURRENT_IMPORTS: z.coerce.number().int().positive().max(20).default(2),
+    ML_ANOMALY_SCORING_ENABLED: z
+      .union([z.boolean(), z.string()])
+      .transform((val) => {
+        if (typeof val === "boolean") return val;
+        if (typeof val === "string") {
+          return val.toLowerCase() === "true" || val === "1";
+        }
+        return false;
+      })
+      .default(false),
+    ML_SERVICE_URL: z.string().optional().default(""),
+    ML_SERVICE_TOKEN: z.string().optional().default(""),
+    ML_MODEL_VERSION: z.string().optional().default("isolation_forest_v1"),
+    ML_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().max(30000).default(5000)
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV !== "test" && (!data.MONGODB_URI || data.MONGODB_URI.trim() === "")) {

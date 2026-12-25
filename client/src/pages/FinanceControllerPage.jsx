@@ -44,6 +44,7 @@ import { LoadingState } from "../components/common/LoadingState";
 import { ErrorState } from "../components/common/ErrorState";
 import { EmptyState } from "../components/common/EmptyState";
 import { useToast } from "../components/common/ToastContext";
+import { useAuth } from "../context/AuthContext";
 
 // Pipeline states in execution order
 const PIPELINE_STATES = [
@@ -60,6 +61,7 @@ const PIPELINE_STATES = [
 export default function FinanceControllerPage() {
   const navigate = useNavigate();
   const { addToast } = useToast();
+  const { isAuthenticated, loading: authLoading } = useAuth();
 
   // State
   const [runs, setRuns] = useState([]);
@@ -83,10 +85,16 @@ export default function FinanceControllerPage() {
   // AI Modal State for Exception Drawer
   const [activeAiException, setActiveAiException] = useState(null);
 
-  // Fetch runs list on mount
+  // Fetch runs list once auth is ready
   useEffect(() => {
+    if (authLoading) return;
+    if (!isAuthenticated) {
+      setLoadingRuns(false);
+      setError("Authentication required. Missing token.");
+      return;
+    }
     fetchRuns();
-  }, []);
+  }, [authLoading, isAuthenticated]);
 
   const fetchRuns = async () => {
     try {

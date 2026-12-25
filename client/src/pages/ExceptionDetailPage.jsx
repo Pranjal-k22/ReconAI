@@ -34,11 +34,13 @@ import { formatDate } from "../utils/date";
 import { formatEnumLabel } from "../utils/enum";
 import { DEFAULT_ACTOR_ID } from "../constants/app";
 import { useToast } from "../components/common/ToastContext";
+import { useAuth } from "../context/AuthContext";
 
 export default function ExceptionDetailPage() {
   const { exceptionId } = useParams();
   const navigate = useNavigate();
   const { addToast } = useToast();
+  const { isAuthenticated, loading: authLoading } = useAuth();
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -60,6 +62,11 @@ export default function ExceptionDetailPage() {
   const [showRawEvidence, setShowRawEvidence] = useState(false);
 
   const fetchDetail = useCallback(async () => {
+    if (!isAuthenticated) {
+      setLoading(false);
+      setError("Authentication required. Missing token.");
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
@@ -74,11 +81,12 @@ export default function ExceptionDetailPage() {
     } finally {
       setLoading(false);
     }
-  }, [exceptionId]);
+  }, [exceptionId, isAuthenticated]);
 
   useEffect(() => {
+    if (authLoading) return;
     fetchDetail();
-  }, [fetchDetail]);
+  }, [authLoading, fetchDetail]);
 
   const handleInvestigateAI = async () => {
     setAiLoading(true);

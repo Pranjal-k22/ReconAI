@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { createPortal } from "react-dom";
 import { X, Shield, Lock, User, KeyRound } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import { Button } from "./Button";
@@ -27,7 +28,7 @@ export function LoginModal({ isOpen, onClose }) {
     }
   }
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
       <div className="relative w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-100 overflow-hidden">
         {/* Modal Header */}
@@ -114,6 +115,7 @@ export function LoginModal({ isOpen, onClose }) {
           </form>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
